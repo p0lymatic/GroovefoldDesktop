@@ -19,6 +19,7 @@ fn wait_until(check: impl Fn(&Player) -> bool) {
 #[test]
 #[ignore = "requires GTK display and loopback"]
 fn desktop() {
+    init_locale();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/listen", server.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -91,7 +92,7 @@ fn desktop() {
     }
     login(&win);
     win.present();
-    enter(&win, api);
+    enter(&win, api).unwrap();
     wait_until(|p| p.status.text().is_empty());
     wait_until(|p| {
         let hero = p.page.first_child().unwrap().next_sibling().unwrap();

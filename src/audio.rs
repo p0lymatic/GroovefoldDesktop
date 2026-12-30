@@ -19,11 +19,14 @@ unsafe extern "C" {
 }
 pub struct Audio(Handle);
 impl Audio {
-    pub fn new(cookie: &str) -> Self {
+    pub fn new(cookie: &str) -> Result<Self, String> {
         // The handle stays on the GTK thread and owns all options after each call.
         unsafe {
             let h = mpv_create();
-            assert!(!h.is_null());
+            if h.is_null() {
+                return Err("Не удалось создать аудиоплеер libmpv".into());
+            }
+            let audio = Self(h);
             for (k, v) in [
                 ("vid", "no"),
                 #[cfg(test)]
@@ -36,17 +39,18 @@ impl Audio {
                 ("tls-verify", "yes"),
                 ("http-header-fields", &format!("Cookie: {cookie}")),
             ] {
-                assert!(
-                    mpv_set_option_string(
-                        h,
-                        CString::new(k).unwrap().as_ptr(),
-                        CString::new(v).unwrap().as_ptr()
-                    ) >= 0,
-                    "{k}"
-                );
+                if cookie.is_empty() && k == "http-header-fields" {
+                    continue;
+                }
+                let value = CString::new(v).map_err(|_| "Недопустимый заголовок аудиопотока")?;
+                if mpv_set_option_string(h, CString::new(k).unwrap().as_ptr(), value.as_ptr()) < 0 {
+                    return Err(format!("libmpv не поддерживает параметр {k}"));
+                }
             }
-            assert!(mpv_initialize(h) >= 0);
-            Self(h)
+            if mpv_initialize(h) < 0 {
+                return Err("Ошибка инициализации libmpv".into());
+            }
+            Ok(audio)
         }
     }
     pub fn cmd(&self, args: &[&str]) {
@@ -95,7 +99,7 @@ impl Drop for Audio {
 }
 #[test]
 fn init() {
-    let a = Audio::new("test=x");
+    let a = Audio::new("test=x").unwrap();
     a.cmd(&["stop"]);
     assert_eq!(a.number("time-pos"), 0.);
 }

@@ -526,7 +526,8 @@ fn scale(max: f64, width: i32) -> Scale {
     s.set_size_request(width, -1);
     s
 }
-fn enter(win: &gtk::ApplicationWindow, api: Api) {
+fn enter(win: &gtk::ApplicationWindow, api: Api) -> Result<(), String> {
+    let audio = Audio::new(&api.cookie)?;
     let root = panel(false, 0);
     let bar = panel(true, 8);
     bar.add_css_class("bar");
@@ -704,7 +705,7 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
     scroll.set_vexpand(true);
     scroll.set_child(Some(&page));
     content.append(&scroll);
-    let audio = Audio::new(&api.cookie);
+
     audio.cmd(&["set", "volume", "75"]);
     PLAYER.set(Some(Player {
         api,
@@ -731,6 +732,7 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
     }));
     win.set_child(Some(&root));
     with(|p| p.go("Главная", &albums("newest", 0)));
+    Ok(())
 }
 fn login(win: &gtk::ApplicationWindow) {
     let form = panel(false, 14);
@@ -781,7 +783,11 @@ fn login(win: &gtk::ApplicationWindow) {
                 b.set_sensitive(true);
                 if let Some(w) = b.root() {
                     match r {
-                        Ok(api) => enter(&w.downcast().unwrap(), api),
+                        Ok(api) => {
+                            if let Err(e) = enter(&w.downcast().unwrap(), api) {
+                                error.set_text(&e)
+                            }
+                        }
                         Err(e) => error.set_text(&e),
                     }
                 }
@@ -790,7 +796,16 @@ fn login(win: &gtk::ApplicationWindow) {
     });
     win.set_child(Some(&form))
 }
+// Set the locale once before GTK or any worker threads start. libmpv requires a decimal point.
+fn init_locale() {
+    gtk::disable_setlocale();
+    unsafe {
+        libc::setlocale(libc::LC_ALL, c"".as_ptr());
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+}
 fn main() {
+    init_locale();
     let app = gtk::Application::builder()
         .application_id("io.github.p0lymatic.Groovefold")
         .build();
