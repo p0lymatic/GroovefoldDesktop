@@ -48,6 +48,9 @@ fn render(css: &gtk::CssProvider, v: &V, layout: Option<(&Panel, &Panel)>) {
  button.primary,highlight {{background:{accent};color:{bg};}}
  ");
     }
+    if !rice && v["light"] != true {
+        style.push_str(include_str!("dark.css"));
+    }
     css.load_from_data(&style)
 }
 thread_local! {static CSS:gtk::CssProvider=gtk::CssProvider::new();}
@@ -77,8 +80,10 @@ fn paint_brand(row: &Panel, size: i32, settings: &V) {
     const NAME: &str = include_str!("../design/icons/monogram/wordmark.svg");
     let (mark, ink) = if settings["rice"] == true {
         (ORBIT, color(settings, "text", "#cdd6f4").to_string())
-    } else {
+    } else if settings["light"] == true {
         (RED, "#19191c".to_owned())
+    } else {
+        (RED, "#f5f5f7".to_owned())
     };
     clear(row);
     let name = NAME.replace("currentColor", &ink);
@@ -122,6 +127,10 @@ pub fn menu(root: &Panel, bar: &Panel, brand: &Panel) -> gtk::MenuButton {
     let rice = gtk::CheckButton::with_label("Orbit   /   плеер снизу");
     rice.set_active(v["rice"] == true);
     box_.append(&rice);
+    let light = gtk::CheckButton::with_label("Светлый режим Apple Music");
+    light.set_active(v["light"] == true);
+    light.set_sensitive(!rice.is_active());
+    box_.append(&light);
     let mut colors = vec![];
     for (title, key, default) in [
         ("Фон", "background", "#11111b"),
@@ -153,6 +162,7 @@ pub fn menu(root: &Panel, bar: &Panel, brand: &Panel) -> gtk::MenuButton {
     let bar = bar.downgrade();
     let controls = (
         rice.downgrade(),
+        light.downgrade(),
         radius.downgrade(),
         gap.downgrade(),
         colors
@@ -164,8 +174,13 @@ pub fn menu(root: &Panel, bar: &Panel, brand: &Panel) -> gtk::MenuButton {
         let (Some(root), Some(bar)) = (root.upgrade(), bar.upgrade()) else {
             return;
         };
-        let (rice, radius, gap, colors) = &controls;
-        let mut v = json!({"rice":rice.upgrade().unwrap().is_active(),"radius":radius.upgrade().unwrap().value() as u64,"gap":gap.upgrade().unwrap().value() as u64});
+        let (rice, light, radius, gap, colors) = &controls;
+        let mut v = json!({
+            "rice": rice.upgrade().unwrap().is_active(),
+            "light": light.upgrade().unwrap().is_active(),
+            "radius": radius.upgrade().unwrap().value() as u64,
+            "gap": gap.upgrade().unwrap().value() as u64
+        });
         for (key, c) in colors {
             v[*key] = json!(c.upgrade().unwrap().rgba().to_string())
         }
@@ -186,7 +201,12 @@ pub fn menu(root: &Panel, bar: &Panel, brand: &Panel) -> gtk::MenuButton {
         );
     });
     let u = update.clone();
-    rice.connect_toggled(move |_| u(true));
+    light.connect_toggled(move |_| u(true));
+    let u = update.clone();
+    rice.connect_toggled(move |b| {
+        light.set_sensitive(!b.is_active());
+        u(true)
+    });
     for slider in [radius, gap] {
         let u = update.clone();
         slider.connect_value_changed(move |_| u(false));

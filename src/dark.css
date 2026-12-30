@@ -1,0 +1,11 @@
+window, popover contents {background:#19191b;color:#f5f5f7;}
+.side {background:#222224;}
+.bar {background:#28282b;}
+entry, .now, .art {background:#343437;}
+entry text, passwordentry, passwordentry text {color:#f5f5f7;caret-color:#ff5269;}
+passwordentry {background:#343437;border-radius:8px;}
+button:hover, .side button:hover {background:#39393d;}
+button:checked {color:#ff627a;}
+button.primary, highlight {background:#df2446;color:white;}
+button.primary:hover {background:#ee3354;}
+scale trough {background:#505055;}
