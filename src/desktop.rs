@@ -136,6 +136,11 @@ impl Deck {
         let user = edit("Имя пользователя", field(&prefs, "user"), false, w, cx);
         let password = edit("Пароль", "", true, w, cx);
         let search = edit("Поиск по медиатеке", "", false, w, cx);
+        let weak = cx.weak_entity();
+        cx.intercept_keystrokes(move |e, w, cx| {
+            let _ = weak.update(cx, |s, cx| s.shortcut(&e.keystroke, w, cx));
+        })
+        .detach();
         cx.subscribe_in(&password, w, |s, _, e, w, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 s.login(w, cx)

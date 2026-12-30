@@ -164,6 +164,14 @@ impl Deck {
                     false,
                     |s, _, cx| s.go("Плееры", "nd/player", cx),
                 ));
+            out = out.child(btn(
+                cx,
+                "keys",
+                "keyboard",
+                "Горячие клавиши",
+                false,
+                |s, w, cx| s.panel("keys", w, cx),
+            ));
             let api = self.api.as_ref().unwrap();
             for (key, label, icon) in [
                 ("classicUrl", "Открыть Navidrome", "arrow-up-right"),
@@ -254,6 +262,7 @@ impl Deck {
         let p = paint(cx);
         let k = self.drawer.as_str();
         let title = match k {
+            "keys" => "Горячие клавиши",
             "settings" => "Настройки",
             "track" => "О треке",
             "queue" => "Очередь",
@@ -263,7 +272,30 @@ impl Deck {
             _ => field(&self.detail, "_title"),
         };
         let mut body = col().gap_3();
-        if k == "settings" {
+        if k == "keys" {
+            for (key, label) in [
+                ("Пробел, K", "Пауза"),
+                ("← / →, J / L", "Перемотка на 10 с"),
+                ("Shift + ← / →", "Перемотка на 30 с"),
+                ("0 … 9", "Позиция в треке"),
+                ("↑ / ↓", "Громкость"),
+                ("M", "Звук"),
+                ("N / P", "Смена трека"),
+                ("S / R", "Микс / повтор"),
+                ("F", "Избранное"),
+                ("Q / T", "Очередь / текст"),
+                ("Ctrl + F, /", "Поиск"),
+                ("Ctrl + R", "Обновить"),
+                ("Esc", "Закрыть панель"),
+            ] {
+                body = body.child(
+                    row()
+                        .justify_between()
+                        .child(text(label, 14., p.fg))
+                        .child(bold(key, 13., p.accent)),
+                )
+            }
+        } else if k == "settings" {
             body = self.settings(cx)
         } else if k == "queue" || k == "lyrics" {
             let m = self.music.as_ref().unwrap();

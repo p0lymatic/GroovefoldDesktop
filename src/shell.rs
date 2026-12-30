@@ -603,32 +603,6 @@ impl Render for Deck {
             .text_color(p.fg)
             .text_size(px(14.))
             .overflow_hidden()
-            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                let k = &e.keystroke;
-                let ctrl = k.modifiers.control || k.modifiers.platform;
-                if k.key == "escape" {
-                    s.drawer.clear();
-                    s.form.clear();
-                    w.blur(cx);
-                } else if s.api.is_none() {
-                    return;
-                } else if ctrl && k.key == "f" {
-                    s.drawer.clear();
-                    s.search.read(cx).focus_handle(cx).focus(w, cx);
-                } else if s.search.read(cx).focus_handle(cx).is_focused(w) || s.drawer == "editor" {
-                    return;
-                } else {
-                    match k.key.as_str() {
-                        "space" if !ctrl => s.toggle(cx),
-                        "left" if ctrl => s.step(-1, cx),
-                        "right" if ctrl => s.step(1, cx),
-                        "r" if ctrl => s.refresh(cx),
-                        _ => return,
-                    }
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
             .child(self.header(width, cx));
         let mut body = row().flex_1().min_h_0().items_stretch();
         let drawer = !self.drawer.is_empty();
@@ -752,5 +726,83 @@ impl Render for Deck {
             )
         }
         root
+    }
+}
+impl Deck {
+    pub fn shortcut(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Cx) {
+        let ctrl = k.modifiers.control || k.modifiers.platform;
+        if k.key == "escape" {
+            self.drawer.clear();
+            self.form.clear();
+            w.blur(cx);
+        } else if self.api.is_none() || k.modifiers.alt {
+            return;
+        } else if ctrl && k.key == "f" {
+            self.drawer.clear();
+            self.search.read(cx).focus_handle(cx).focus(w, cx);
+        } else if self.search.read(cx).focus_handle(cx).is_focused(w) || self.drawer == "editor" {
+            return;
+        } else {
+            let m = self.music.as_mut().unwrap();
+            match k.key.as_str() {
+                "left" if ctrl => self.step(-1, cx),
+                "right" if ctrl => self.step(1, cx),
+                "r" if ctrl => self.refresh(cx),
+                _ if ctrl => return,
+                "space" | "k" => self.toggle(cx),
+                "n" | "]" => self.step(1, cx),
+                "p" | "[" => self.step(-1, cx),
+                "left" | "right" | "j" | "l" => {
+                    let d = if k.modifiers.shift { 30. } else { 10. };
+                    let offset = if matches!(k.key.as_str(), "left" | "j") {
+                        -d
+                    } else {
+                        d
+                    };
+                    m.seek((m.position + offset).min(m.duration))
+                }
+                "up" | "down" => {
+                    m.volume(m.volume + if k.key == "up" { 5. } else { -5. });
+                    self.prefs["volume"] = json!(m.volume);
+                    self.persist()
+                }
+                "m" => m.volume(if m.volume == 0. {
+                    self.prefs["volume"]
+                        .as_f64()
+                        .filter(|v| *v > 0.)
+                        .unwrap_or(72.)
+                } else {
+                    0.
+                }),
+                "s" => m.shuffle = !m.shuffle,
+                "r" => m.repeat = (m.repeat + 1) % 3,
+                "q" => self.toggle_panel("queue", w, cx),
+                "t" => self.toggle_panel("lyrics", w, cx),
+                "?" | "/" if k.modifiers.shift || k.key == "?" => self.toggle_panel("keys", w, cx),
+                "/" => {
+                    self.drawer.clear();
+                    self.search.read(cx).focus_handle(cx).focus(w, cx)
+                }
+                "f" if !m.radio => {
+                    if let Some(v) = m.queue.get_mut(m.index) {
+                        let star = v["starred"].is_null() || v["starred"] == false;
+                        v["starred"] = json!(star);
+                        let id = v["id"].clone();
+                        for t in Arc::make_mut(&mut self.tracks) {
+                            if t["id"] == id {
+                                t["starred"] = json!(star)
+                            }
+                        }
+                        self.post(if star { "star" } else { "unstar" }, json!({"id":id}), cx)
+                    }
+                }
+                key if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
+                    m.seek(m.duration * (key.as_bytes()[0] - b'0') as f64 / 10.)
+                }
+                _ => return,
+            }
+        }
+        cx.stop_propagation();
+        cx.notify()
     }
 }
