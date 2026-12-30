@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-10 -10 220 220">
+  <title>Groovefold</title>
+  <path fill="currentColor" d="
+    M184.76 46.93 A100 100 0 1 0 100 200 L200 100 H78
+    C94 120 99 150 100 178 A78 78 0 1 1 165.27 57.29 Z
+    M155.51 62.48 A67 67 0 1 0 100 167 V145 A45 45 0 1 1 135.92 72.9 Z
+    M118 198.37 A100 100 0 0 0 198.37 118 Z"/>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-10 -10 220 220">
+  <title>Groovefold</title>
+  <defs>
+    <linearGradient id="vinyl" gradientUnits="userSpaceOnUse" x1="47" y1="17" x2="115" y2="192">
+      <stop stop-color="#ff7565"/>
+      <stop offset=".48" stop-color="#ed2042"/>
+      <stop offset=".84" stop-color="#ed2042"/>
+      <stop offset="1" stop-color="#920332"/>
+    </linearGradient>
+    <linearGradient id="underside" gradientUnits="userSpaceOnUse" x1="150" y1="150" x2="170" y2="170">
+      <stop stop-color="#57052a"/>
+      <stop offset="1" stop-color="#c40f43"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="167" y1="88" x2="103" y2="198">
+      <stop stop-color="#ff9e59"/>
+      <stop offset=".39" stop-color="#fb3342"/>
+      <stop offset=".67" stop-color="#fb3342"/>
+      <stop offset="1" stop-color="#ff9e59"/>
+    </linearGradient>
+    <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="120" y1="100" x2="137" y2="172">
+      <stop stop-color="#fff7e4"/>
+      <stop offset=".47" stop-color="#fff7e4"/>
+      <stop offset="1" stop-color="#ff9e59"/>
+    </linearGradient>
+    <linearGradient id="crease" gradientUnits="userSpaceOnUse" x1="141" y1="141" x2="150" y2="150">
+      <stop stop-color="#fff7e4" stop-opacity="0"/>
+      <stop offset=".88" stop-color="#fff7e4" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#fff7e4" stop-opacity=".58"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#vinyl)" d="
+    M184.76 46.93 A100 100 0 1 0 100 200 V186 A86 86 0 1 1 172.36 53.53 Z
+    M167.04 56.35 A80 80 0 1 0 100 180 V166 A66 66 0 1 1 154.62 62.96 Z
+    M149.29 65.79 A60 60 0 1 0 100 160 V146 A46 46 0 1 1 136.82 72.42 Z"/>
+  <path fill="url(#underside)" d="M100 200 A100 100 0 0 0 200 100 H100 Z"/>
+  <path fill="url(#fold)" d="M78 100 C96.26 122 100 165 100 200 L200 100 Z"/>
+  <path fill="url(#face)" d="M78 100 C92.7 117.71 97.99 149.03 99.49 178.83 L160 140 Z"/>
+  <path fill="url(#crease)" d="M100 200 L200 100 H180 L100 180 Z"/>
+</svg>
