@@ -32,7 +32,9 @@ fn desktop() {
                 .collect::<Vec<_>>()
                 .join("\n");
             let mut mime = "application/json";
-            let body = if req.starts_with("POST /listen/api/login ") {
+            let body = if req.starts_with("GET /listen/rest/ping.view") {
+                b"{}".to_vec()
+            } else if req.starts_with("POST /listen/api/login ") {
                 assert!(req.contains("X-Player: 1"));
                 assert!(req.contains("Origin: http://127.0.0.1:"));
                 b"{}".to_vec()
@@ -155,4 +157,54 @@ fn desktop() {
     );
     PLAYER.take();
     win.close()
+}
+
+#[test]
+#[ignore = "requires a test account; reads the password on stdin"]
+fn live_library() {
+    let mut password = String::new();
+    std::io::stdin().read_line(&mut password).unwrap();
+    let api = Api::login(
+        std::env::var("GF_SERVER").unwrap(),
+        std::env::var("GF_USER").unwrap(),
+        password.trim_end_matches(['\r', '\n']).to_owned(),
+    )
+    .unwrap();
+    println!(
+        "signed in via {}",
+        if api.cookie.is_empty() {
+            "Navidrome"
+        } else {
+            "Groovefold"
+        }
+    );
+    let albums = api
+        .request("getAlbumList2?type=newest&size=1", None)
+        .unwrap();
+    let album = &albums["albumList2"]["album"][0];
+    let detail = api
+        .request(&format!("getAlbum?id={}", encode(field(album, "id"))), None)
+        .unwrap();
+    let song = &detail["album"]["song"][0];
+    assert!(!field(song, "id").is_empty());
+    println!("catalog ok");
+    let audio = Audio::new(&api.cookie).unwrap();
+    audio.cmd(&[
+        "loadfile",
+        &api.url(&format!("stream?id={}", encode(field(song, "id")))),
+        "replace",
+    ]);
+    for _ in 0..200 {
+        if audio.number("time-pos") > 0. {
+            break;
+        }
+        if audio.ended().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let played = audio.number("time-pos") > 0.;
+    drop(audio);
+    api.request("logout", Some(json!({}))).unwrap();
+    assert!(played, "no playback");
 }

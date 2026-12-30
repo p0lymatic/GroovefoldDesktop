@@ -742,7 +742,7 @@ fn login(win: &gtk::ApplicationWindow) {
     form.append(&theme::brand(62));
     form.append(&label("Вход в медиатеку", "dim"));
     let base = gtk::Entry::new();
-    base.set_placeholder_text(Some("https://music.example.org/listen/"));
+    base.set_placeholder_text(Some("URL Navidrome или Groovefold"));
     base.set_text(&std::env::var("GROOVEFOLD_URL").unwrap_or_default());
     form.append(&base);
     let user = gtk::Entry::new();

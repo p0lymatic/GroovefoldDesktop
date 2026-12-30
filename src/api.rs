@@ -5,14 +5,15 @@ use url::Url;
 
 #[derive(Clone, Default)]
 pub struct Api {
-    pub base: String,
+    base: String,
+    subsonic: Option<String>,
     pub cookie: String,
 }
 pub type Result<T> = std::result::Result<T, String>;
 
 impl Api {
     pub fn login(base: String, user: String, password: String) -> Result<Self> {
-        let url = Url::parse(&base).map_err(|_| "Укажите полный URL Groovefold")?;
+        let url = Url::parse(&base).map_err(|_| "Укажите URL Navidrome или Groovefold")?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
             || url.password().is_some()
@@ -22,10 +23,37 @@ impl Api {
             return Err("Проверьте адрес сервера".into());
         }
         let mut api = Self {
-            base: format!("{}/api/", url.as_str().trim_end_matches('/')),
-            cookie: String::new(),
+            base: format!("{}/", url.as_str().trim_end_matches('/')),
+            ..Self::default()
         };
-        let (_, cookie) = api.fetch("login", Some(json!({"username":user,"password":password})))?;
+        // Probe without credentials. Never replay the password on a redirect or failed login.
+        let direct = api
+            .send("rest/ping.view?f=json", None)
+            .ok()
+            .and_then(|(bytes, _)| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|v| v["subsonic-response"]["type"] == "navidrome");
+        let login = if direct { "auth/login" } else { "api/login" };
+        let (bytes, cookie) =
+            api.send(login, Some(json!({"username":user,"password":password})))?;
+        if direct {
+            let v: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "Некорректный ответ Navidrome")?;
+            let mut auth = url::form_urlencoded::Serializer::new(String::new());
+            for (key, field) in [
+                ("u", "username"),
+                ("t", "subsonicToken"),
+                ("s", "subsonicSalt"),
+            ] {
+                let value = v[field]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Navidrome не выдал токен Subsonic")?;
+                auth.append_pair(key, value);
+            }
+            auth.extend_pairs([("v", "1.16.1"), ("c", "GroovefoldDesktop"), ("f", "json")]);
+            api.subsonic = Some(auth.finish());
+            return Ok(api);
+        }
         if cookie.is_empty() {
             return Err("Сервер не выдал сессию".into());
         }
@@ -36,29 +64,48 @@ impl Api {
         Ok(api)
     }
     pub fn url(&self, method: &str) -> String {
-        format!("{}{method}", self.base)
+        format!("{}{}", self.base, self.route(method))
+    }
+    fn route(&self, method: &str) -> String {
+        match &self.subsonic {
+            None => format!("api/{method}"),
+            Some(auth) => {
+                let (name, params) = method.split_once('?').unwrap_or((method, ""));
+                let sep = if params.is_empty() { "" } else { "&" };
+                format!("rest/{name}.view?{auth}{sep}{params}")
+            }
+        }
     }
     pub fn fetch(&self, method: &str, body: Option<Value>) -> Result<(Vec<u8>, String)> {
+        self.send(&self.route(method), body)
+    }
+    fn send(&self, path: &str, body: Option<Value>) -> Result<(Vec<u8>, String)> {
         let mut h = Easy::new();
         let mut bytes = Vec::new();
         let mut cookie = String::new();
         let run = || -> std::result::Result<(), curl::Error> {
-            h.url(&self.url(method))?;
+            h.url(&format!("{}{path}", self.base))?;
             h.timeout(Duration::from_secs(25))?;
-            h.cookie(&self.cookie)?;
+            if !self.cookie.is_empty() {
+                h.cookie(&self.cookie)?;
+            }
             if let Some(b) = body {
-                let mut headers = List::new();
-                headers.append("X-Player: 1")?;
-                headers.append("Content-Type: application/json")?;
-                headers.append(&format!(
-                    "Origin: {}",
-                    Url::parse(&self.base)
-                        .unwrap()
-                        .origin()
-                        .ascii_serialization()
-                ))?;
-                h.http_headers(headers)?;
-                h.post_fields_copy(b.to_string().as_bytes())?;
+                if self.subsonic.is_some() {
+                    h.post_fields_copy(form(&b).as_bytes())?;
+                } else {
+                    let mut headers = List::new();
+                    headers.append("X-Player: 1")?;
+                    headers.append("Content-Type: application/json")?;
+                    headers.append(&format!(
+                        "Origin: {}",
+                        Url::parse(&self.base)
+                            .unwrap()
+                            .origin()
+                            .ascii_serialization()
+                    ))?;
+                    h.http_headers(headers)?;
+                    h.post_fields_copy(b.to_string().as_bytes())?;
+                }
             }
             let mut t = h.transfer();
             t.header_function(|line| {
@@ -90,15 +137,72 @@ impl Api {
                 "HTTP {code} · {}",
                 serde_json::from_slice::<Value>(&bytes).unwrap_or_default()["error"]
                     .as_str()
-                    .unwrap_or("Проверьте адрес Groovefold")
+                    .unwrap_or("Проверьте адрес сервера")
             )),
         }
     }
     pub fn request(&self, path: &str, data: Option<Value>) -> Result<Value> {
-        serde_json::from_slice(&self.fetch(path, data)?.0)
-            .map_err(|_| "Ожидался JSON от Groovefold".into())
+        if self.subsonic.is_some() && path == "logout" {
+            return Ok(json!({}));
+        }
+        let mut value: Value = serde_json::from_slice(&self.fetch(path, data)?.0)
+            .map_err(|_| "Ожидался JSON от музыкального сервера")?;
+        if self.subsonic.is_some() {
+            value = value
+                .get_mut("subsonic-response")
+                .ok_or("Некорректный ответ Subsonic")?
+                .take();
+            if value["status"] != "ok" {
+                return Err(value["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Ошибка Navidrome")
+                    .into());
+            }
+        }
+        Ok(value)
     }
+}
+fn form(data: &Value) -> String {
+    let mut params = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(fields) = data.as_object() {
+        for (k, v) in fields {
+            let values = v
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(v));
+            for item in values {
+                if !item.is_null() {
+                    params.append_pair(
+                        k,
+                        &item
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| item.to_string()),
+                    );
+                }
+            }
+        }
+    }
+    params.finish()
 }
 pub fn encode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+#[test]
+fn navidrome_routes() {
+    let api = Api {
+        base: "https://example.test/music/".into(),
+        subsonic: Some("u=test".into()),
+        ..Api::default()
+    };
+    assert_eq!(
+        api.url("stream?id=a%2Bb"),
+        "https://example.test/music/rest/stream.view?u=test&id=a%2Bb"
+    );
+    assert_eq!(
+        form(&json!({"songId":["1","x & y"],"submission":false})),
+        "songId=1&songId=x+%26+y&submission=false"
+    );
+    assert!(api.request("logout", Some(json!({}))).is_ok());
 }
