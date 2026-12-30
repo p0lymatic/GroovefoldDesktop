@@ -1,0 +1,17 @@
+[package]
+name = "groovefold-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+gtk = { package="gtk4", version="0.10" }
+serde_json = "1"
+curl = "0.4"
+url = "2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
