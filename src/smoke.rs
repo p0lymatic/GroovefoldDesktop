@@ -91,6 +91,7 @@ fn desktop() {
             .paintable()
             .is_some()
     });
+    wait_until(|_| PENDING.get() == 0);
     let root = win.child().unwrap().downcast::<Panel>().unwrap();
     let bar = root.first_child().unwrap().downcast::<Panel>().unwrap();
     theme::preview(&root, &bar);

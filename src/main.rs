@@ -291,29 +291,10 @@ impl Player {
             flow.set_min_children_per_line(1);
             flow.set_max_children_per_line(9);
             flow.set_homogeneous(true);
-            for v in items {
-                let id = encode(field(&v, "id"));
-                let url = match section {
-                    "Артисты" => format!("getArtist?id={id}"),
-                    "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(name(&v))),
-                    "Плейлисты" => format!("getPlaylist?id={id}"),
-                    _ => format!("getAlbum?id={id}"),
-                };
-                let text = name(&v).to_string();
-                let b = button("", move |p| p.go(&text, &url));
-                let col = panel(false, 5);
-                col.set_size_request(134, -1);
-                if section == "Альбомы" {
-                    col.append(&picture(&self.api, &v, 132));
-                }
-                col.append(&label(name(&v), "strong"));
-                if section == "Альбомы" {
-                    col.append(&label(field(&v, "artist"), "dim"))
-                }
-                b.set_child(Some(&col));
-                flow.insert(&b, -1)
-            }
-            self.page.append(&flow)
+            let block = panel(false, 6);
+            block.append(&flow);
+            card_batch(self, &block, flow, section, Rc::new(items), 0);
+            self.page.append(&block)
         }
         for (key, n, count) in [
             (
@@ -375,6 +356,47 @@ impl Player {
         let rows = panel(false, 0);
         self.page.append(&rows);
         track_batch(rows, list, queue, 0)
+    }
+}
+fn card_batch(
+    p: &Player,
+    block: &Panel,
+    flow: gtk::FlowBox,
+    section: &'static str,
+    items: Rc<Vec<V>>,
+    start: usize,
+) {
+    for v in items.iter().skip(start).take(60) {
+        let id = encode(field(v, "id"));
+        let url = match section {
+            "Артисты" => format!("getArtist?id={id}"),
+            "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(name(v))),
+            "Плейлисты" => format!("getPlaylist?id={id}"),
+            _ => format!("getAlbum?id={id}"),
+        };
+        let text = name(v).to_string();
+        let b = button("", move |p| p.go(&text, &url));
+        let col = panel(false, 5);
+        col.set_size_request(134, -1);
+        if section == "Альбомы" {
+            col.append(&picture(&p.api, v, 132));
+        }
+        col.append(&label(name(v), "strong"));
+        if section == "Альбомы" {
+            col.append(&label(field(v, "artist"), "dim"))
+        }
+        b.set_child(Some(&col));
+        flow.insert(&b, -1)
+    }
+
+    if start + 60 < items.len() {
+        let more = Button::with_label("Показать ещё");
+        more.connect_clicked(move |b| {
+            let block = b.parent().unwrap().downcast::<Panel>().unwrap();
+            block.remove(b);
+            with(|p| card_batch(p, &block, flow.clone(), section, items.clone(), start + 60))
+        });
+        block.append(&more)
     }
 }
 fn track_batch(rows: Panel, list: Rc<Vec<V>>, queue: bool, start: usize) {
@@ -448,7 +470,7 @@ fn picture(api: &Api, v: &V, size: i32) -> gtk::Picture {
     pic.set_size_request(size, size);
     pic.add_css_class("art");
     pic.set_overflow(gtk::Overflow::Hidden);
-    cover(api, &pic, v, size * 2);
+    cover(api, &pic, v, size * pic.scale_factor().clamp(1, 2));
     pic
 }
 fn cover(api: &Api, pic: &gtk::Picture, v: &V, size: i32) {
@@ -457,28 +479,46 @@ fn cover(api: &Api, pic: &gtk::Picture, v: &V, size: i32) {
         return;
     }
     let path = format!("getCoverArt?id={}&size={size}", encode(id));
-    let api = api.clone();
-    let weak = pic.downgrade();
     pic.set_widget_name(&path);
-    let key = path.clone();
-    task(
-        move || api.fetch(&path, None),
-        move |r| {
-            if let Some(pic) = weak.upgrade()
-                && pic.widget_name() == key
-                && let Ok((data, _)) = r
-            {
-                let loader = gtk::gdk_pixbuf::PixbufLoader::new();
-                loader.set_size(size, size);
-                if loader.write(&data).is_ok()
-                    && loader.close().is_ok()
-                    && let Some(px) = loader.pixbuf()
+    COVERS.with_borrow_mut(|q| q.push_back((api.clone(), pic.downgrade(), path, size)));
+    pump_covers();
+}
+type CoverJob = (Api, glib::WeakRef<gtk::Picture>, String, i32);
+thread_local! {
+ static COVERS:RefCell<std::collections::VecDeque<CoverJob>>=const{RefCell::new(std::collections::VecDeque::new())};
+ static PENDING:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
+fn pump_covers() {
+    while PENDING.get() < 4 {
+        let Some((api, weak, path, size)) = COVERS.with_borrow_mut(|q| q.pop_front()) else {
+            break;
+        };
+        if weak.upgrade().is_none_or(|pic| pic.widget_name() != path) {
+            continue;
+        }
+        PENDING.set(PENDING.get() + 1);
+        let key = path.clone();
+        task(
+            move || api.fetch(&path, None),
+            move |r| {
+                PENDING.set(PENDING.get() - 1);
+                pump_covers();
+                if let Some(pic) = weak.upgrade()
+                    && pic.widget_name() == key
+                    && let Ok((data, _)) = r
                 {
-                    pic.set_pixbuf(Some(&px))
+                    let loader = gtk::gdk_pixbuf::PixbufLoader::new();
+                    loader.set_size(size, size);
+                    if loader.write(&data).is_ok()
+                        && loader.close().is_ok()
+                        && let Some(px) = loader.pixbuf()
+                    {
+                        pic.set_pixbuf(Some(&px))
+                    }
                 }
-            }
-        },
-    )
+            },
+        );
+    }
 }
 fn scale(max: f64, width: i32) -> Scale {
     let s = Scale::with_range(Horizontal, 0., max, 1.);
