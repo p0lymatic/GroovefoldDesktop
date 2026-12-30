@@ -78,6 +78,7 @@ struct Player {
     repeat: bool,
     shuffle: bool,
     submitted: bool,
+    heartbeat: Option<std::time::Instant>,
 }
 impl Player {
     fn post(&self, path: &'static str, data: V) {
@@ -96,6 +97,8 @@ impl Player {
         self.index = i;
         self.active = true;
         self.submitted = false;
+        self.heartbeat = None;
+        self.art.set_widget_name("empty");
         self.title.set_text(name(v));
         self.info.set_text(&format!(
             "{}   ·   {}",
@@ -164,6 +167,17 @@ impl Player {
         }
         let t = self.audio.number("time-pos");
         let d = self.audio.number("duration");
+        if t > 0.
+            && self
+                .heartbeat
+                .is_none_or(|last| last.elapsed().as_secs() >= 45)
+        {
+            self.heartbeat = Some(std::time::Instant::now());
+            self.post(
+                "scrobble",
+                json!({"id":self.queue[self.index]["id"],"submission":false}),
+            );
+        }
         self.clock.set_text(&format!("{} / {}", time(t), time(d)));
         if d > 0. {
             self.seek.set_value(t / d * 100.);
@@ -180,8 +194,12 @@ impl Player {
         if self.history.last().is_none_or(|x| x.1 != path) {
             self.history.push((title.into(), path.into()))
         }
+        if self.history.len() > 80 {
+            self.history.remove(0);
+        }
         self.generation += 1;
         let g = self.generation;
+        let owner = self.page.downgrade();
         clear(&self.page);
         self.scroll.vadjustment().set_value(0.);
         self.page.append(&label(title, "heading"));
@@ -197,7 +215,7 @@ impl Player {
             move || api.request(&path, None),
             move |r| {
                 with(|p| {
-                    if p.generation != g {
+                    if p.generation != g || owner.upgrade().as_ref() != Some(&p.page) {
                         return;
                     }
                     match r {
@@ -212,6 +230,20 @@ impl Player {
         )
     }
     fn render(&self, v: V) {
+        if let Some(lines) = v["lyricsList"]["structuredLyrics"][0]["line"].as_array() {
+            let text = lines
+                .iter()
+                .map(|l| field(l, "value"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let lyrics = Label::new(Some(&text));
+            lyrics.set_wrap(true);
+            lyrics.set_selectable(true);
+            lyrics.set_xalign(0.);
+            lyrics.add_css_class("section");
+            self.page.append(&lyrics);
+            return;
+        }
         let groups = groups(&v);
         if groups.is_empty() {
             self.page.append(&label("Здесь пока пусто", "dim"))
@@ -327,6 +359,17 @@ impl Player {
                 Rc::make_mut(&mut p.queue).extend(l.iter().cloned());
                 p.status.set_text("Добавлено в очередь")
             }))
+        }
+        if queue && !list.is_empty() {
+            let title = gtk::Entry::new();
+            title.set_placeholder_text(Some("Новый плейлист"));
+            controls.append(&title);
+            controls.append(&button("Сохранить",move|p|{
+ let name=title.text();if name.trim().is_empty(){p.status.set_text("Введите название");return}
+ let data=json!({"name":name.trim(),"songId":p.queue.iter().map(|v|&v["id"]).collect::<Vec<_>>()});
+ let api=p.api.clone();let status=p.status.downgrade();
+ task(move||api.request("createPlaylist",Some(data)),move|r|if let Some(s)=status.upgrade(){s.set_text(&r.map(|_|"Плейлист создан".to_string()).unwrap_or_else(|e|e))})
+ }));
         }
         self.page.append(&controls);
         let rows = panel(false, 0);
@@ -572,6 +615,41 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
         with(|p| p.go(&format!("Поиск · {}", q.text()), &search(&q.text(), 0)))
     });
     tools.append(&query);
+    tools.append(&icon("view-refresh-symbolic", "Обновить", |p| {
+        if let Some((t, u)) = p.history.last().cloned() {
+            p.go(&t, &u)
+        }
+    }));
+    tools.append(&icon(
+        "text-x-generic-symbolic",
+        "Текст текущей песни",
+        |p| {
+            if let Some(v) = p.queue.get(p.index) {
+                let title = name(v).to_string();
+                let path = format!("getLyricsBySongId?id={}", encode(field(v, "id")));
+                p.go(&title, &path)
+            }
+        },
+    ));
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, state| {
+        use gtk::gdk::{Key, ModifierType};
+        if state.contains(ModifierType::CONTROL_MASK) {
+            match key {
+                Key::f | Key::Cyrillic_a => {
+                    query.grab_focus();
+                }
+                Key::Right => with(|p| p.step(1)),
+                Key::Left => with(|p| p.step(-1)),
+                Key::space => with(Player::toggle),
+                _ => return glib::Propagation::Proceed,
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    root.add_controller(keys);
     let status = label("", "dim");
     status.set_max_width_chars(40);
     tools.append(&status);
@@ -607,6 +685,7 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
         shuffle: false,
         repeat: false,
         submitted: false,
+        heartbeat: None,
     }));
     win.set_child(Some(&root));
     with(|p| p.go("Главная", &albums("newest", 0)));
