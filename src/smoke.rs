@@ -78,6 +78,10 @@ fn desktop() {
         .default_height(770)
         .build();
     theme::init(&win);
+    let mpris_test = std::env::var_os("TEST_PLAYERCTL").is_some();
+    if mpris_test {
+        mpris::register(&win).unwrap()
+    }
     login(&win);
     win.present();
     enter(&win, api);
@@ -108,8 +112,26 @@ fn desktop() {
         glib::idle_add_local_once(move || b.emit_clicked());
     });
     wait_until(|p| p.audio.number("time-pos") > 0.);
+    if mpris_test {
+        let cmd = std::thread::spawn(|| {
+            for args in [vec!["metadata", "title"], vec!["pause"]] {
+                let out = std::process::Command::new("playerctl")
+                    .args(["-p", "groovefold"])
+                    .args(&args)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{:?}", out);
+                if args.len() == 2 {
+                    assert_eq!(out.stdout, b"Silence\n");
+                }
+            }
+        });
+        wait_until(|_| cmd.is_finished());
+        cmd.join().unwrap();
+    } else {
+        with(Player::toggle)
+    }
     with(|p| {
-        p.toggle();
         assert!(p.paused);
         p.go("Очередь", "queue");
         assert_eq!(p.queue.len(), 1)

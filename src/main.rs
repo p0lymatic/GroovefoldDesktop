@@ -1,6 +1,7 @@
 mod api;
 mod audio;
 mod catalog;
+mod mpris;
 mod theme;
 use api::{Api, encode};
 use audio::Audio;
@@ -804,6 +805,9 @@ fn main() {
             .default_height(770)
             .build();
         theme::init(&win);
+        if let Err(e) = mpris::register(&win) {
+            eprintln!("MPRIS: {e}")
+        }
         login(&win);
         win.present();
         glib::timeout_add_local(Duration::from_millis(350), || {
