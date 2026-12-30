@@ -601,7 +601,8 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
     let side = panel(false, 3);
     side.add_css_class("side");
     side.set_size_request(182, -1);
-    side.append(&label("  ıılı   Groovefold", "brand"));
+    let brand = theme::brand(32);
+    side.append(&brand);
     body.append(&side);
     for (s, url) in [
         ("⌂    Главная", albums("newest", 0)),
@@ -694,7 +695,7 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
     let status = label("", "dim");
     status.set_max_width_chars(40);
     tools.append(&status);
-    tools.append(&theme::menu(&root, &bar));
+    tools.append(&theme::menu(&root, &bar, &brand));
     content.append(&tools);
     let page = panel(false, 14);
     page.add_css_class("page");
@@ -736,7 +737,7 @@ fn login(win: &gtk::ApplicationWindow) {
     form.set_halign(gtk::Align::Center);
     form.set_valign(gtk::Align::Center);
     form.set_size_request(360, -1);
-    form.append(&label("ıılı   Groovefold", "heading"));
+    form.append(&theme::brand(62));
     form.append(&label("Вход в медиатеку", "dim"));
     let base = gtk::Entry::new();
     base.set_placeholder_text(Some("https://music.example.org/listen/"));
@@ -801,6 +802,7 @@ fn main() {
         let win = gtk::ApplicationWindow::builder()
             .application(app)
             .title("Groovefold")
+            .icon_name("io.github.p0lymatic.Groovefold")
             .default_width(1140)
             .default_height(770)
             .build();

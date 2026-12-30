@@ -42,8 +42,7 @@ fn render(css: &gtk::CssProvider, v: &V, layout: Option<(&Panel, &Panel)>) {
  .bar {{margin:{gap}px;padding:10px 16px;border:1px solid alpha({accent},.28);}}
  .tools,.hero,.track {{border:0;}}
  .page {{padding:{gap}px;}}
- .heading,.brand,.section,button:checked {{color:{accent};font-family:monospace;}}
- .brand {{letter-spacing:1px;}}
+ .heading,.section,button:checked {{color:{accent};font-family:monospace;}}
  .hero {{background:linear-gradient(115deg,alpha({accent},.17),alpha({fg},.02));border-radius:{r}px;padding:18px;}}
  .track:nth-child(odd) {{background:alpha({fg},.03);border-radius:{r}px;}}
  button.primary,highlight {{background:{accent};color:{bg};}}
@@ -62,7 +61,55 @@ pub fn init(win: &gtk::ApplicationWindow) {
         render(css, &read(), None)
     })
 }
-pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
+pub fn brand(size: i32) -> Panel {
+    let row = panel(true, size / 7);
+    row.set_halign(gtk::Align::Start);
+    row.set_tooltip_text(Some("Groovefold"));
+    row.update_property(&[gtk::accessible::Property::Label("Groovefold")]);
+    row.add_css_class("brand");
+    paint_brand(&row, size, &read());
+    row
+}
+
+fn paint_brand(row: &Panel, size: i32, settings: &V) {
+    const RED: &str = include_str!("../design/icons/monogram/groovefold.svg");
+    const ORBIT: &str = include_str!("../design/icons/monogram/groovefold-orbit.svg");
+    const NAME: &str = include_str!("../design/icons/monogram/wordmark.svg");
+    let (mark, ink) = if settings["rice"] == true {
+        (ORBIT, color(settings, "text", "#cdd6f4").to_string())
+    } else {
+        (RED, "#19191c".to_owned())
+    };
+    clear(row);
+    let name = NAME.replace("currentColor", &ink);
+    for (svg, width) in [(mark, size), (name.as_str(), size * 7 / 2)] {
+        let bytes = glib::Bytes::from(svg.as_bytes());
+        let stream = gio::MemoryInputStream::from_bytes(&bytes);
+        let Ok(px) = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(
+            &stream,
+            width * 2,
+            -1,
+            true,
+            None::<&gio::Cancellable>,
+        ) else {
+            clear(row);
+            row.append(&label("Groovefold", "section"));
+            return;
+        };
+        let image = gtk::DrawingArea::new();
+        image.set_content_width(width);
+        image.set_content_height((px.height() + 1) / 2);
+        image.set_draw_func(move |_, ctx, _, _| {
+            ctx.scale(0.5, 0.5);
+            ctx.set_source_pixbuf(&px, 0., 0.);
+            let _ = ctx.paint();
+        });
+        image.set_valign(gtk::Align::Center);
+        row.append(&image);
+    }
+}
+
+pub fn menu(root: &Panel, bar: &Panel, brand: &Panel) -> gtk::MenuButton {
     let v = read();
     CSS.with(|css| render(css, &v, Some((root, bar))));
     let btn = gtk::MenuButton::new();
@@ -101,6 +148,7 @@ pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
     box_.append(&gap);
     let msg = label("Apple Music по умолчанию", "dim");
     box_.append(&msg);
+    let brand = brand.downgrade();
     let root = root.downgrade();
     let bar = bar.downgrade();
     let controls = (
@@ -112,7 +160,7 @@ pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
             .map(|(k, c)| (*k, c.downgrade()))
             .collect::<Vec<_>>(),
     );
-    let update = Rc::new(move || {
+    let update = Rc::new(move |refresh_brand: bool| {
         let (Some(root), Some(bar)) = (root.upgrade(), bar.upgrade()) else {
             return;
         };
@@ -120,6 +168,9 @@ pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
         let mut v = json!({"rice":rice.upgrade().unwrap().is_active(),"radius":radius.upgrade().unwrap().value() as u64,"gap":gap.upgrade().unwrap().value() as u64});
         for (key, c) in colors {
             v[*key] = json!(c.upgrade().unwrap().rgba().to_string())
+        }
+        if refresh_brand && let Some(row) = brand.upgrade() {
+            paint_brand(&row, 32, &v);
         }
         CSS.with(|css| render(css, &v, Some((&root, &bar))));
         let path = file();
@@ -135,14 +186,14 @@ pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
         );
     });
     let u = update.clone();
-    rice.connect_toggled(move |_| u());
+    rice.connect_toggled(move |_| u(true));
     for slider in [radius, gap] {
         let u = update.clone();
-        slider.connect_value_changed(move |_| u());
+        slider.connect_value_changed(move |_| u(false));
     }
-    for (_, c) in colors {
+    for (key, c) in colors {
         let u = update.clone();
-        c.connect_color_set(move |_| u());
+        c.connect_color_set(move |_| u(key == "text"));
     }
     pop.set_child(Some(&box_));
     btn.set_popover(Some(&pop));

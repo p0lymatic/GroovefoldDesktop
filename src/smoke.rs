@@ -78,6 +78,13 @@ fn desktop() {
         .default_height(770)
         .build();
     theme::init(&win);
+    let brand = theme::brand(32);
+    assert!(brand.first_child().unwrap().is::<gtk::DrawingArea>());
+    assert!(
+        brand.measure(gtk::Orientation::Vertical, -1).1 <= 54,
+        "{:?}",
+        brand.measure(gtk::Orientation::Vertical, -1)
+    );
     let mpris_test = std::env::var_os("TEST_PLAYERCTL").is_some();
     if mpris_test {
         mpris::register(&win).unwrap()

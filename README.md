@@ -1,10 +1,10 @@
-# Groovefold Desktop
+# <img src="design/icons/monogram/groovefold.svg" width="38" alt=""> Groovefold Desktop
 
 Нативный клиент Groovefold для Linux на Rust, GTK4 и libmpv. Сервер Groovefold обслуживает авторизацию, библиотеку Navidrome и аудиопоток.
 
 ## Сборка
 
-Для Arch Linux нужны Rust с Cargo, base-devel, pkgconf, gtk4, mpv, curl и openssl. Сборка использует системную libmpv и Rust edition 2024. Файлы веб-клиента для сборки не требуются.
+Для Arch Linux нужны Rust с Cargo, base-devel, pkgconf, gtk4, librsvg, mpv, curl и openssl. Сборка использует системную libmpv и Rust edition 2024. Файлы веб-клиента для сборки не требуются.
 
 ```sh
 cargo build --release --locked

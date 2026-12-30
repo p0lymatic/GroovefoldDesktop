@@ -1,7 +1,7 @@
 window {background:#fafafa;color:#19191c;font:14px sans-serif;}
 button,entry {background:transparent;color:inherit;border:0;box-shadow:none;padding:6px 10px;border-radius:8px;}
 button:hover,entry,.now,.art {background:#eeeeF2;}
-button:checked,.brand {color:#df2446;}
+button:checked {color:#df2446;}
 button.primary,highlight {background:#df2446;color:white;}
 .bar,.tools,.hero,.track {border-bottom:1px solid alpha(currentColor,.09);}
 .bar {background:#ffffff;padding:10px 20px;}
@@ -12,7 +12,8 @@ button.primary,highlight {background:#df2446;color:white;}
 .hero {padding-bottom:22px;}
 .now {padding:7px 12px;border-radius:9px;}
 .heading {font-size:29px;font-weight:700;}
-.brand,.section {font-size:18px;font-weight:700;padding:10px 0;}
+.brand {padding:8px 4px;}
+.section {font-size:18px;font-weight:700;padding:10px 0;}
 .dim {opacity:.68;font-size:12px;}
 .strong {font-weight:600;}
 .art {border-radius:11px;}
