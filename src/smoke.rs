@@ -32,8 +32,8 @@ fn desktop() {
                 .collect::<Vec<_>>()
                 .join("\n");
             let mut mime = "application/json";
-            let body = if req.starts_with("GET /listen/rest/ping.view") {
-                b"{}".to_vec()
+            let body = if req.starts_with("GET /listen/api/config") {
+                br#"{"appName":"Groovefold"}"#.to_vec()
             } else if req.starts_with("POST /listen/api/login ") {
                 assert!(req.contains("X-Player: 1"));
                 assert!(req.contains("Origin: http://127.0.0.1:"));

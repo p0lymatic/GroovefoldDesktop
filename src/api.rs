@@ -1,43 +1,67 @@
 use curl::easy::{Easy, List};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum LoginMode {
+    #[default]
+    Auto,
+    Groovefold,
+    Navidrome,
+}
 
 #[derive(Clone, Default)]
 pub struct Api {
     base: String,
     subsonic: Option<String>,
     pub cookie: String,
+    jwt: Arc<Mutex<String>>,
+    pub user: Value,
+    pub total: Arc<Mutex<Option<usize>>>,
 }
 pub type Result<T> = std::result::Result<T, String>;
 
 impl Api {
     pub fn login(base: String, user: String, password: String) -> Result<Self> {
-        let url = Url::parse(&base).map_err(|_| "Укажите URL Navidrome или Groovefold")?;
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("Проверьте адрес сервера".into());
-        }
+        Self::connect(base, user, password, LoginMode::Auto)
+    }
+    pub fn connect(base: String, user: String, password: String, mode: LoginMode) -> Result<Self> {
         let mut api = Self {
-            base: format!("{}/", url.as_str().trim_end_matches('/')),
+            base: normalize(&base)?,
             ..Self::default()
         };
-        // Probe without credentials. Never replay the password on a redirect or failed login.
-        let direct = api
-            .send("rest/ping.view?f=json", None)
-            .ok()
-            .and_then(|(bytes, _)| serde_json::from_slice::<Value>(&bytes).ok())
-            .is_some_and(|v| v["subsonic-response"]["type"] == "navidrome");
+        let user = user.trim();
+        if user.is_empty() || password.is_empty() {
+            return Err("Введите имя пользователя и пароль".into());
+        }
+        // Never retry credentials at a second endpoint. Probe only public metadata.
+        let mut direct = mode == LoginMode::Navidrome;
+        if mode != LoginMode::Navidrome {
+            let config = api.probe("api/config");
+            if config["appName"] != "Groovefold" {
+                if mode == LoginMode::Auto
+                    && api.probe("rest/ping.view?f=json")["subsonic-response"]["type"]
+                        == "navidrome"
+                {
+                    direct = true;
+                } else if Url::parse(&api.base).unwrap().path() == "/"
+                    && api.probe("listen/api/config")["appName"] == "Groovefold"
+                {
+                    api.base.push_str("listen/");
+                }
+            }
+        }
         let login = if direct { "auth/login" } else { "api/login" };
         let (bytes, cookie) =
             api.send(login, Some(json!({"username":user,"password":password})))?;
+        let info: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "Сервер вернул страницу вместо JSON. Проверьте адрес и способ входа.")?;
+        api.user = json!({"username":info["username"],"id":info["id"],"isAdmin":info["isAdmin"],"soulseek":info["soulseek"]});
         if direct {
-            let v: Value =
-                serde_json::from_slice(&bytes).map_err(|_| "Некорректный ответ Navidrome")?;
+            let v = info;
+            *api.jwt.lock().unwrap() = v["token"].as_str().unwrap_or_default().into();
             let mut auth = url::form_urlencoded::Serializer::new(String::new());
             for (key, field) in [
                 ("u", "username"),
@@ -61,7 +85,30 @@ impl Api {
             return Err("Для этой сессии нужен HTTPS".into());
         }
         api.cookie = cookie;
+        api.user = api
+            .request("me", None)
+            .map_err(|e| format!("Groovefold не подтвердил сессию. {e}"))?;
         Ok(api)
+    }
+    fn probe(&self, path: &str) -> Value {
+        self.send(path, None)
+            .ok()
+            .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+    pub fn direct(&self) -> bool {
+        self.subsonic.is_some()
+    }
+    pub fn site(&self) -> &str {
+        &self.base
+    }
+    pub fn native(&self, verb: &str, path: &str, body: Option<Value>) -> Result<Value> {
+        let prefix = if self.direct() { "api/" } else { "api/nd/" };
+        let (data, _) = self.transfer(verb, &format!("{prefix}{path}"), body, true)?;
+        if data.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&data).map_err(|_| "Ответ Navidrome не в формате JSON".into())
     }
     pub fn url(&self, method: &str) -> String {
         format!("{}{}", self.base, self.route(method))
@@ -80,39 +127,74 @@ impl Api {
         self.send(&self.route(method), body)
     }
     fn send(&self, path: &str, body: Option<Value>) -> Result<(Vec<u8>, String)> {
+        self.transfer(
+            if body.is_some() { "POST" } else { "GET" },
+            path,
+            body,
+            false,
+        )
+    }
+    fn transfer(
+        &self,
+        verb: &str,
+        path: &str,
+        body: Option<Value>,
+        native: bool,
+    ) -> Result<(Vec<u8>, String)> {
         let mut h = Easy::new();
         let mut bytes = Vec::new();
         let mut cookie = String::new();
         let run = || -> std::result::Result<(), curl::Error> {
             h.url(&format!("{}{path}", self.base))?;
-            h.timeout(Duration::from_secs(25))?;
+            h.connect_timeout(Duration::from_secs(8))?;
+            h.timeout(Duration::from_secs(35))?;
             if !self.cookie.is_empty() {
                 h.cookie(&self.cookie)?;
             }
+            let mut headers = List::new();
+            if native && self.direct() {
+                headers.append(&format!(
+                    "X-ND-Authorization: Bearer {}",
+                    self.jwt.lock().unwrap()
+                ))?;
+            }
+            if verb != "GET" {
+                headers.append("X-Player: 1")?;
+                headers.append(&format!(
+                    "Origin: {}",
+                    Url::parse(&self.base)
+                        .unwrap()
+                        .origin()
+                        .ascii_serialization()
+                ))?;
+            }
             if let Some(b) = body {
-                if self.subsonic.is_some() {
+                if self.direct() && !native {
                     h.post_fields_copy(form(&b).as_bytes())?;
                 } else {
-                    let mut headers = List::new();
-                    headers.append("X-Player: 1")?;
                     headers.append("Content-Type: application/json")?;
-                    headers.append(&format!(
-                        "Origin: {}",
-                        Url::parse(&self.base)
-                            .unwrap()
-                            .origin()
-                            .ascii_serialization()
-                    ))?;
-                    h.http_headers(headers)?;
                     h.post_fields_copy(b.to_string().as_bytes())?;
                 }
             }
+            h.custom_request(verb)?;
+            h.http_headers(headers)?;
             let mut t = h.transfer();
             t.header_function(|line| {
                 if let Ok(s) = std::str::from_utf8(line)
                     && let Some((key, value)) = s.split_once(':')
-                    && key.eq_ignore_ascii_case("set-cookie")
                 {
+                    if native && key.eq_ignore_ascii_case("X-Total-Count") {
+                        *self.total.lock().unwrap() = value.trim().parse().ok();
+                    }
+                    if native && self.direct() && key.eq_ignore_ascii_case("X-ND-Authorization") {
+                        let token = value.trim().trim_start_matches("Bearer ");
+                        if !token.is_empty() {
+                            *self.jwt.lock().unwrap() = token.into()
+                        }
+                    }
+                    if !key.eq_ignore_ascii_case("set-cookie") {
+                        return true;
+                    }
                     let v = value.split(';').next().unwrap().trim();
                     if v.starts_with("groovefold=") || v.starts_with("__Secure-groovefold=") {
                         cookie = v.into()
@@ -132,6 +214,10 @@ impl Api {
         run().map_err(|e| e.to_string())?;
         match h.response_code().unwrap_or_default() {
             200..=299 => Ok((bytes, cookie)),
+            301..=308 => Err("Перенаправление. Укажите конечный HTTPS-адрес сервера".into()),
+            403 => Err("Нет доступа. Проверьте права и публичный адрес сервера (Origin)".into()),
+            404 => Err("Адрес API не найден. Проверьте префикс пути и способ входа".into()),
+            429 => Err("Слишком много попыток. Попробуйте позже".into()),
             401 => Err("Проверьте логин и пароль или войдите заново".into()),
             code => Err(format!(
                 "HTTP {code} · {}",
@@ -161,6 +247,44 @@ impl Api {
         }
         Ok(value)
     }
+}
+fn normalize(raw: &str) -> Result<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("Введите адрес сервера".into());
+    }
+    let mut url = Url::parse(&if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("https://{raw}")
+    })
+    .map_err(|_| "Проверьте адрес сервера")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Укажите URL без логина и пароля".into());
+    }
+    url.set_fragment(None);
+    url.set_query(None);
+    let path = url.as_str().trim_end_matches('/');
+    let path = path
+        .strip_suffix("/index.html")
+        .or_else(|| path.strip_suffix("/api"))
+        .unwrap_or(path);
+    Ok(format!("{path}/"))
+}
+#[test]
+fn login_paths() {
+    for raw in [
+        "nd.example/listen",
+        "https://nd.example/listen/#/albums",
+        "https://nd.example/listen/api/",
+        " https://nd.example/listen/index.html ",
+    ] {
+        assert_eq!(normalize(raw).unwrap(), "https://nd.example/listen/");
+    }
+    assert!(normalize("https://a:b@example.org/").is_err());
 }
 fn form(data: &Value) -> String {
     let mut params = url::form_urlencoded::Serializer::new(String::new());
