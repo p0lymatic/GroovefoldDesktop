@@ -42,8 +42,20 @@ fn desktop() {
                     let mut data=b"RIFF\x24\x7d\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x7d\0\0".to_vec();
                     data.resize(32044, 0);
                     data
+                } else if req.contains("getCoverArt") {
+                    mime = "image/png";
+                    let px = gtk::gdk_pixbuf::Pixbuf::new(
+                        gtk::gdk_pixbuf::Colorspace::Rgb,
+                        false,
+                        8,
+                        128,
+                        128,
+                    )
+                    .unwrap();
+                    px.fill(0x235566ff);
+                    px.save_to_bufferv("png", &[]).unwrap()
                 } else if req.contains("getAlbumList2") {
-                    json!({"albumList2":{"album":vec![json!({"id":"1","name":"Mock","artist":"Artist"});30]}}).to_string().into_bytes()
+                    json!({"albumList2":{"album":vec![json!({"id":"1","coverArt":"abc","name":"Mock","artist":"Artist"});30]}}).to_string().into_bytes()
                 } else {
                     json!({"album":{"song":[{"id":"test","title":"Silence","duration":2}]}})
                         .to_string()
@@ -70,6 +82,15 @@ fn desktop() {
     win.present();
     enter(&win, api);
     wait_until(|p| p.status.text().is_empty());
+    wait_until(|p| {
+        let hero = p.page.first_child().unwrap().next_sibling().unwrap();
+        hero.first_child()
+            .unwrap()
+            .downcast::<gtk::Picture>()
+            .unwrap()
+            .paintable()
+            .is_some()
+    });
     let root = win.child().unwrap().downcast::<Panel>().unwrap();
     let bar = root.first_child().unwrap().downcast::<Panel>().unwrap();
     theme::preview(&root, &bar);
@@ -94,11 +115,12 @@ fn desktop() {
     });
     println!(
         "{}",
-        std::fs::read_to_string("/proc/self/status")
+        std::fs::read_to_string("/proc/self/smaps_rollup")
             .unwrap()
             .lines()
-            .find(|l| l.starts_with("VmRSS"))
-            .unwrap()
+            .filter(|l| l.starts_with("Rss") || l.starts_with("Private") || l.starts_with("Pss:"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     PLAYER.take();
     win.close()
