@@ -48,6 +48,18 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
     if path == "admin" || path == "soul" {
         return Ok(json!({}));
     }
+    if path == "getGenres" {
+        let mut v = api.request("getGenres", None)?;
+        if let Ok(V::Array(all)) = api.native("GET", "genre?_end=10000", None) {
+            let ids: HashMap<_, _> = all.iter().map(|g| (name(g), &g["id"])).collect();
+            for g in v["genres"]["genre"].as_array_mut().into_iter().flatten() {
+                if let Some(id) = ids.get(name(g)) {
+                    g["id"] = (*id).clone()
+                }
+            }
+        }
+        return Ok(v);
+    }
     if let Some(key) = path.strip_prefix("nd/") {
         return api.native("GET", key, None);
     }
@@ -89,9 +101,9 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         return Ok(json!({"folders":dirs,"album":{"song":tracks}}));
     }
     let kind = path.split('?').next().unwrap();
-    if matches!(kind, "albums" | "songs") {
+    if matches!(kind, "albums" | "songs" | "artists") {
         let is_album = kind == "albums";
-        let mut sort = if is_album { "name" } else { "title" };
+        let mut sort = if kind != "songs" { "name" } else { "title" };
         let mut desc = false;
         let mut query = String::new();
         let mut page = 0usize;
@@ -112,13 +124,13 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
             query.push_str("&starred=true");
             sort = "name"
         }
-        if sort == "name" && !is_album {
+        if sort == "name" && kind == "songs" {
             sort = "title"
         }
         let n = if is_album { 36 } else { 60 };
-        let key = if is_album { "album" } else { "song" };
+        let key = kind.trim_end_matches('s');
         let order = if desc { "DESC" } else { "ASC" };
-        let mut rows = api.native(
+        let (mut rows, total) = api.native_page(
             "GET",
             &format!(
                 "{key}?_sort={sort}&_order={order}&_start={}&_end={}{query}",
@@ -127,7 +139,7 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
             ),
             None,
         )?;
-        let total = *api.total.lock().unwrap();
+
         if is_album {
             for a in rows.as_array_mut().into_iter().flatten() {
                 album(a)
@@ -137,7 +149,14 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
             .map(|t| t > (page + 1) * n)
             .unwrap_or_else(|| rows.as_array().is_some_and(|v| v.len() == n));
         let mut res = json!({"page":page,"more":more,"total":total});
-        if is_album {
+        if kind == "artists" {
+            for a in rows.as_array_mut().into_iter().flatten() {
+                if a["coverArt"].is_null() {
+                    a["coverArt"] = json!(format!("ar-{}", field(a, "id")))
+                }
+            }
+            res["artists"] = json!({"index":[{"artist":rows}]})
+        } else if is_album {
             res["albumList2"] = json!({"album":rows})
         } else {
             res["album"] = json!({"song":rows})
@@ -151,12 +170,15 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
     }
     let mut value = api.request(path, None)?;
     if let Some(id) = path.strip_prefix("getArtist?id=") {
-        let artist = encode(field(&value["artist"], "name"));
         if let Ok(info) = api.request(&format!("getArtistInfo2?id={id}&count=8"), None) {
             value["info"] = info["artistInfo2"].clone()
         }
-        if let Ok(top) = api.request(&format!("getTopSongs?artist={artist}&count=12"), None) {
-            value["album"] = top["topSongs"].clone()
+        if let Ok(top) = api.native(
+            "GET",
+            &format!("song?artist_id={id}&_sort=album&_order=ASC&_end=500"),
+            None,
+        ) {
+            value["album"] = json!({"song":top})
         }
     }
     if let Some(id) = path.strip_prefix("getAlbum?id=")
@@ -196,6 +218,7 @@ impl Deck {
         let rev = self.revision;
         self.data = V::Null;
         self.cards.clear();
+        self.offsets.clear();
         self.tracks = Arc::default();
         self.pending.clear();
         let route = self.route.clone();
@@ -606,15 +629,22 @@ impl Deck {
             .gap(px(18.))
             .w_full()
             .flex_shrink_0();
+        let start = if limit {
+            0
+        } else {
+            *self.offsets.get(kind).unwrap_or(&0)
+        };
         for (i, v) in items
             .iter()
-            .take(if limit { columns } else { 80 })
+            .skip(start)
+            .take(if limit { columns } else { 48 })
             .enumerate()
         {
             let id = encode(field(v, "id"));
             let title = name(v).to_owned();
             let path = match kind {
                 "Артисты" | "Похожие" => format!("getArtist?id={id}"),
+                "Жанры" if !id.is_empty() => format!("songs?genre={id}"),
                 "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(&title)),
                 "Плейлисты" => format!("getPlaylist?id={id}"),
                 _ => format!("getAlbum?id={id}"),
@@ -661,6 +691,36 @@ impl Deck {
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.go(&title, &path, cx)));
             out = out.child(tile)
+        }
+        if !limit && items.len() > 48 {
+            let mut controls = row().w_full().gap_2();
+            for (prev, glyph, label) in [
+                (true, "chevron-left", "Назад"),
+                (false, "chevron-right", "Далее"),
+            ] {
+                if prev && start == 0 || !prev && start + 48 >= items.len() {
+                    continue;
+                }
+                let next = if prev { start - 48 } else { start + 48 };
+                let k = kind.to_owned();
+                controls = controls.child(btn(
+                    cx,
+                    SharedString::from(format!("page-{kind}-{label}")),
+                    glyph,
+                    label,
+                    false,
+                    move |s, _, cx| {
+                        s.offsets.insert(k.clone(), next);
+                        if let Some((_, a)) = s.cards.iter().find(|(title, _)| *title == k) {
+                            let items = a.iter().skip(next).take(48).cloned().collect::<Vec<_>>();
+                            for item in items {
+                                s.prefetch(&item, cx)
+                            }
+                        }
+                    },
+                ))
+            }
+            out = out.child(controls)
         }
         out
     }
@@ -749,7 +809,9 @@ impl Deck {
                 let id = t["id"].clone();
                 r = r.child(btn(cx, ("love", i), "heart", "", fav, move |s, _, cx| {
                     s.post(if fav { "unstar" } else { "star" }, json!({"id":id}), cx);
-                    Arc::make_mut(&mut s.tracks)[i]["starred"] = json!(!fav)
+                    if let Some(song) = Arc::make_mut(&mut s.tracks).get_mut(i) {
+                        song["starred"] = json!(!fav)
+                    }
                 }));
                 let tr = tracks.clone();
                 r = r.child(btn(
@@ -886,10 +948,34 @@ impl Deck {
                 }
             }
         } else {
-            if self.route.starts_with("albums") || self.route.starts_with("songs") {
+            if self.route.starts_with("albums")
+                || self.route.starts_with("songs")
+                || self.route.starts_with("artists")
+            {
                 let root = self.route.split('?').next().unwrap().to_string();
+                let genre = self
+                    .route
+                    .split(['?', '&'])
+                    .find_map(|s| s.strip_prefix("genre="));
                 let mut filters = row().gap_1().flex_wrap().flex_shrink_0();
+                if let Some(id) = genre {
+                    let other = if root == "albums" { "songs" } else { "albums" };
+                    let target = format!("{other}?genre={id}");
+                    filters = filters.child(btn(
+                        cx,
+                        "by-genre",
+                        "tag",
+                        if root == "albums" {
+                            "Треки жанра"
+                        } else {
+                            "Альбомы жанра"
+                        },
+                        true,
+                        move |s, _, cx| s.go(&s.title.clone(), &target, cx),
+                    ))
+                }
                 for (i, &(label, sort)) in SORTS.iter().enumerate() {
+                    let extra = genre.map(|id| format!("&genre={id}")).unwrap_or_default();
                     let root = root.clone();
                     let selected = self.route.contains(&format!("sort={sort}"));
                     filters = filters.child(btn(
@@ -908,7 +994,7 @@ impl Deck {
                             };
                             s.go(
                                 &s.title.clone(),
-                                &format!("{root}?sort={sort}&order={order}"),
+                                &format!("{root}?sort={sort}&order={order}{extra}"),
                                 cx,
                             )
                         },
@@ -965,6 +1051,24 @@ impl Deck {
                     false,
                     move |s, _, _| s.enqueue(&tr, false),
                 ));
+                actions = actions.child(btn(
+                    cx,
+                    "mix-page",
+                    "shuffle",
+                    if width > 530. {
+                        "Перемешать"
+                    } else {
+                        ""
+                    },
+                    false,
+                    |s, _, cx| {
+                        let mut a = s.tracks.as_ref().clone();
+                        for i in (1..a.len()).rev() {
+                            a.swap(i, player::random(i + 1))
+                        }
+                        s.play_list(&a, 0, cx)
+                    },
+                ));
                 page = page
                     .child(actions)
                     .child(self.track_rows(self.tracks.clone(), width, cx));
@@ -980,6 +1084,28 @@ impl Deck {
                         },
                     ))
                 }
+            }
+            if self.route.starts_with("search3?") && self.tracks.len() == 50 {
+                let next = self
+                    .route
+                    .split("songOffset=")
+                    .nth(1)
+                    .and_then(|v| v.split('&').next())
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or_default()
+                    + 50;
+                let path = format!(
+                    "{}songOffset={next}&albumCount=0&artistCount=0",
+                    self.route.split("songOffset=").next().unwrap()
+                );
+                page = page.child(btn(
+                    cx,
+                    "more-search",
+                    "chevron-right",
+                    "Ещё треки",
+                    false,
+                    move |s, _, cx| s.go(&s.title.clone(), &path, cx),
+                ))
             }
             if v["more"] == true {
                 let page_no = v["page"].as_u64().unwrap_or(0) + 1;

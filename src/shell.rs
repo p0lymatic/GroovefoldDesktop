@@ -81,7 +81,7 @@ const MENU: &[(&str, &str, &str)] = &[
     ("shuffle", "Микс", "getRandomSongs?size=60"),
     ("disc-3", "Альбомы", "albums"),
     ("music-2", "Треки", "songs"),
-    ("mic-2", "Артисты", "getArtists"),
+    ("mic-2", "Артисты", "artists"),
     ("heart", "Избранное", "getStarred2"),
     ("tag", "Жанры", "getGenres"),
     ("folder", "Папки", "folders"),

@@ -19,11 +19,12 @@ pub struct Api {
     pub cookie: String,
     jwt: Arc<Mutex<String>>,
     pub user: Value,
-    pub total: Arc<Mutex<Option<usize>>>,
+    pub config: Value,
 }
 pub type Result<T> = std::result::Result<T, String>;
 
 impl Api {
+    #[cfg(any(test, feature = "gtk"))]
     pub fn login(base: String, user: String, password: String) -> Result<Self> {
         Self::connect(base, user, password, LoginMode::Auto)
     }
@@ -40,6 +41,7 @@ impl Api {
         let mut direct = mode == LoginMode::Navidrome;
         if mode != LoginMode::Navidrome {
             let config = api.probe("api/config");
+            api.config = config.clone();
             if config["appName"] != "Groovefold" {
                 if mode == LoginMode::Auto
                     && api.probe("rest/ping.view?f=json")["subsonic-response"]["type"]
@@ -50,6 +52,7 @@ impl Api {
                     && api.probe("listen/api/config")["appName"] == "Groovefold"
                 {
                     api.base.push_str("listen/");
+                    api.config = api.probe("api/config");
                 }
             }
         }
@@ -103,12 +106,22 @@ impl Api {
         &self.base
     }
     pub fn native(&self, verb: &str, path: &str, body: Option<Value>) -> Result<Value> {
+        self.native_page(verb, path, body).map(|p| p.0)
+    }
+    pub fn native_page(
+        &self,
+        verb: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(Value, Option<usize>)> {
         let prefix = if self.direct() { "api/" } else { "api/nd/" };
-        let (data, _) = self.transfer(verb, &format!("{prefix}{path}"), body, true)?;
+        let (data, _, total) = self.transfer(verb, &format!("{prefix}{path}"), body, true)?;
         if data.is_empty() {
-            return Ok(Value::Null);
+            return Ok((Value::Null, total));
         }
-        serde_json::from_slice(&data).map_err(|_| "Ответ Navidrome не в формате JSON".into())
+        serde_json::from_slice(&data)
+            .map(|v| (v, total))
+            .map_err(|_| "Ответ Navidrome не в формате JSON".into())
     }
     pub fn url(&self, method: &str) -> String {
         format!("{}{}", self.base, self.route(method))
@@ -133,6 +146,7 @@ impl Api {
             body,
             false,
         )
+        .map(|(data, cookie, _)| (data, cookie))
     }
     fn transfer(
         &self,
@@ -140,7 +154,8 @@ impl Api {
         path: &str,
         body: Option<Value>,
         native: bool,
-    ) -> Result<(Vec<u8>, String)> {
+    ) -> Result<(Vec<u8>, String, Option<usize>)> {
+        let mut total = None;
         let mut h = Easy::new();
         let mut bytes = Vec::new();
         let mut cookie = String::new();
@@ -184,7 +199,7 @@ impl Api {
                     && let Some((key, value)) = s.split_once(':')
                 {
                     if native && key.eq_ignore_ascii_case("X-Total-Count") {
-                        *self.total.lock().unwrap() = value.trim().parse().ok();
+                        total = value.trim().parse().ok();
                     }
                     if native && self.direct() && key.eq_ignore_ascii_case("X-ND-Authorization") {
                         let token = value.trim().trim_start_matches("Bearer ");
@@ -213,7 +228,7 @@ impl Api {
         };
         run().map_err(|e| e.to_string())?;
         match h.response_code().unwrap_or_default() {
-            200..=299 => Ok((bytes, cookie)),
+            200..=299 => Ok((bytes, cookie, total)),
             301..=308 => Err("Перенаправление. Укажите конечный HTTPS-адрес сервера".into()),
             403 => Err("Нет доступа. Проверьте права и публичный адрес сервера (Origin)".into()),
             404 => Err("Адрес API не найден. Проверьте префикс пути и способ входа".into()),
