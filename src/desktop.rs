@@ -3,6 +3,7 @@ mod audio;
 #[cfg(target_os = "linux")]
 mod bus;
 mod catalog;
+mod export;
 mod library;
 #[cfg(target_os = "linux")]
 mod media;

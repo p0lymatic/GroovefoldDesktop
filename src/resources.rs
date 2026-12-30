@@ -632,6 +632,28 @@ impl Deck {
             false,
             move |s, w, cx| s.share(what, &s.detail.clone(), w, cx),
         ));
+        out = out.child(btn(
+            cx,
+            "save-file",
+            "download",
+            if what == "song" {
+                "Скачать файл"
+            } else {
+                "Скачать ZIP"
+            },
+            false,
+            move |s, _, cx| s.export(what, cx),
+        ));
+        if what == "playlist" {
+            out = out.child(btn(
+                cx,
+                "save-list",
+                "file-text",
+                "Экспорт M3U8",
+                false,
+                |s, _, cx| s.export("m3u8", cx),
+            ))
+        }
         if what == "song" {
             out = out.child(btn(
                 cx,
