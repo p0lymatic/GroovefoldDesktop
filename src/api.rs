@@ -48,11 +48,12 @@ impl Api {
                         == "navidrome"
                 {
                     direct = true;
-                } else if Url::parse(&api.base).unwrap().path() == "/"
-                    && api.probe("listen/api/config")["appName"] == "Groovefold"
-                {
-                    api.base.push_str("listen/");
-                    api.config = api.probe("api/config");
+                } else if Url::parse(&api.base).unwrap().path() == "/" {
+                    let config = api.probe("listen/api/config");
+                    if config["appName"] == "Groovefold" {
+                        api.base.push_str("listen/");
+                        api.config = config;
+                    }
                 }
             }
         }
@@ -395,4 +396,67 @@ fn live_library() {
     drop(audio);
     api.request("logout", Some(json!({}))).unwrap();
     assert!(played, "no playback");
+}
+
+#[test]
+fn groovefold_session_under_listen() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for (route, body) in [
+            ("GET /api/config", "{}"),
+            ("GET /listen/api/config", r#"{"appName":"Groovefold"}"#),
+            ("POST /listen/api/login", "{}"),
+            ("GET /listen/api/me", r#"{"username":"fixture"}"#),
+            ("GET /listen/api/nd/song", "[]"),
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut input = BufReader::new(&socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(input.read_line(&mut headers).unwrap(), 0)
+            }
+            assert!(headers.starts_with(&format!("{route} HTTP/")));
+            let mut extra = "";
+            if route.starts_with("POST") {
+                let n = headers
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Content-Length: "))
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                let mut buf = vec![0; n];
+                input.read_exact(&mut buf).unwrap();
+                let v: Value = serde_json::from_slice(&buf).unwrap();
+                assert_eq!(v, json!({"username":"fixture","password":"one + @ & two"}));
+                assert!(headers.contains("X-Player: 1"));
+                extra = "Set-Cookie: groovefold=fixture; Path=/listen/; HttpOnly\r\n"
+            }
+            if route.ends_with("me") || route.ends_with("song") {
+                assert!(headers.contains("Cookie: groovefold=fixture"))
+            }
+            if route.ends_with("song") {
+                extra = "X-Total-Count: 123\r\n"
+            }
+            write!(socket,"HTTP/1.1 200 OK\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap()
+        }
+    });
+    let api = Api::connect(
+        base.clone(),
+        "fixture".into(),
+        "one + @ & two".into(),
+        LoginMode::Groovefold,
+    )
+    .unwrap();
+    assert_eq!(api.site(), format!("{base}listen/"));
+    assert_eq!(api.user["username"], "fixture");
+    assert_eq!(api.native_page("GET", "song", None).unwrap().1, Some(123));
+    server.join().unwrap()
 }
