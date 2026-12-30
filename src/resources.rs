@@ -386,7 +386,7 @@ impl Deck {
                 ("activity", "Сканирование", "getScanStatus"),
             ];
             if !self.api.as_ref().unwrap().direct() {
-                links.push(("settings-2", "Настройки Soulseek", "soul-config"))
+                links.push(("soulseek", "Настройки Soulseek", "soul-config"))
             }
             for (icon, title, path) in links {
                 out = out.child(

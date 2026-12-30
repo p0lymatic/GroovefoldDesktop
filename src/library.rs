@@ -860,6 +860,9 @@ impl Deck {
             .gap_2()
             .w_full()
             .flex_shrink_0()
+            .when(self.route.starts_with("soul"), |r| {
+                r.text_color(p.accent).child(icon("soulseek", 25.))
+            })
             .child(bold(self.title.clone(), 26., p.fg).flex_1());
         if self.route == "home" {
             title = title.child(

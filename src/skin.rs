@@ -126,6 +126,7 @@ impl Deck {
             }
         }
         let [mut base, mut nav, card, fg, dim, accent] = pal.map(|c| Hsla::from(rgb(c)));
+        self.logo = mark(accent);
         let dark = base.l < 0.5;
         let orbit = self.layout() == 2;
         if orbit {
@@ -173,4 +174,53 @@ impl Deck {
             self.message = e.to_string()
         }
     }
+}
+
+// Tint only the original gradient stops. The fold stays lighter than the grooves
+// even for muted accents, and the SVG is built once per theme change.
+fn tinted_mark(accent: Hsla) -> String {
+    let mut svg = include_str!("../design/icons/monogram/groovefold.svg").to_string();
+    let l = accent.l.clamp(0.34, 0.78);
+    for (stop, shift, light) in [
+        ("ff7565", 0.033, l + 0.12),
+        ("ed2042", 0., l),
+        ("920332", -0.025, l * 0.56),
+        ("57052a", -0.04, l * 0.31),
+        ("c40f43", -0.018, l * 0.74),
+        ("ff9e59", 0.075, l + 0.14),
+        ("fb3342", 0.02, l * 0.88),
+        ("ffeabb", 0.095, 0.90),
+    ] {
+        let c = hsla(
+            (accent.h + shift).rem_euclid(1.),
+            accent.s,
+            light.min(0.95),
+            1.,
+        )
+        .to_rgb();
+        let byte = |v: f32| (v * 255.).round() as u8;
+        svg = svg.replace(
+            &format!("#{}", stop),
+            &format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b)),
+        )
+    }
+    svg
+}
+pub fn mark(accent: Hsla) -> Arc<Image> {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        tinted_mark(accent).into_bytes(),
+    ))
+}
+#[::core::prelude::v1::test]
+fn logo_follows_accent() {
+    for (_, colors) in COLORS {
+        let svg = tinted_mark(rgb(colors[5]).into());
+        assert!(!svg.contains("#ed2042"));
+        assert!(svg.contains("url(#fold)"));
+    }
+    assert_ne!(
+        tinted_mark(rgb(0x1ed760).into()),
+        tinted_mark(rgb(0xff4968).into())
+    );
 }

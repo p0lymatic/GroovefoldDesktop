@@ -71,7 +71,7 @@ struct Deck {
     search: Edit,
     mode: LoginMode,
     login_pending: bool,
-    logos: [Arc<Image>; 2],
+    logo: Arc<Image>,
     message: String,
     route: String,
     title: String,
@@ -179,11 +179,7 @@ impl Deck {
             search,
             mode,
             login_pending: false,
-            logos: [
-                include_bytes!("../design/icons/monogram/groovefold.svg").as_slice(),
-                include_bytes!("../design/icons/monogram/groovefold-orbit.svg").as_slice(),
-            ]
-            .map(|b| Arc::new(Image::from_bytes(ImageFormat::Svg, b.to_vec()))),
+            logo: skin::mark(rgb(0xff4968).into()),
             api: None,
             session: 0,
             message: String::new(),

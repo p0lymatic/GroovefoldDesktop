@@ -55,7 +55,9 @@ pub fn btn(
             transparent_black()
         })
         .hover(move |s| s.bg(p.card).text_color(p.fg))
-        .when(!glyph.is_empty(), |d| d.child(icon(glyph, 16.)))
+        .when(!glyph.is_empty(), |d| {
+            d.child(icon(glyph, if glyph == "soulseek" { 20. } else { 16. }))
+        })
         .when(!label.is_empty(), |d| d.child(label.to_string()))
         .on_mouse_down(MouseButton::Left, |_, w, cx| {
             w.prevent_default();
@@ -88,14 +90,12 @@ const MENU: &[(&str, &str, &str)] = &[
     ("list-music", "Плейлисты", "getPlaylists"),
     ("radio", "Радио", "nd/radio"),
     ("share-2", "Ссылки", "nd/share"),
-    ("headphones", "Soulseek", "soul"),
+    ("soulseek", "Soulseek", "soul"),
     ("shield", "Админ", "admin"),
 ];
 impl Deck {
     pub fn logo(&self, size: f32) -> impl IntoElement {
-        img(self.logos[usize::from(self.layout() == 2)].clone())
-            .size(px(size))
-            .flex_shrink_0()
+        img(self.logo.clone()).size(px(size)).flex_shrink_0()
     }
     fn brand(&self, n: f32) -> Div {
         row().gap(px(n * 0.16)).child(self.logo(n)).child(Glyph(
