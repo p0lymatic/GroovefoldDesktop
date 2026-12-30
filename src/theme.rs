@@ -148,3 +148,7 @@ pub fn menu(root: &Panel, bar: &Panel) -> gtk::MenuButton {
     btn.set_popover(Some(&pop));
     btn
 }
+#[cfg(test)]
+pub fn preview(root: &Panel, bar: &Panel) {
+    CSS.with(|css| render(css, &json!({"rice":true}), Some((root, bar))))
+}

@@ -26,6 +26,8 @@ impl Audio {
             assert!(!h.is_null());
             for (k, v) in [
                 ("vid", "no"),
+                #[cfg(test)]
+                ("ao", "null"),
                 ("audio-display", "no"),
                 ("ytdl", "no"),
                 ("demuxer-max-bytes", "4MiB"),
