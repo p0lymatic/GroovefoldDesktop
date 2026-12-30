@@ -394,6 +394,14 @@ impl Deck {
                     .overflow_y_scroll()
                     .px_4()
                     .pb_5()
+                    .when(k == "editor" && !self.message.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mb_2()
+                                .text_color(p.accent)
+                                .child(self.message.clone()),
+                        )
+                    })
                     .child(body.flex_shrink_0()),
             )
     }

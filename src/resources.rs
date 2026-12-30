@@ -64,6 +64,7 @@ fn short(v: &V) -> String {
 }
 impl Deck {
     pub fn editor(&mut self, kind: &str, title: &str, mut v: V, w: &mut Window, cx: &mut Cx) {
+        self.message.clear();
         self.action = kind.into();
         self.form.clear();
         v["_title"] = json!(title);
@@ -293,6 +294,14 @@ impl Deck {
                 }
                 let ids = body.as_object_mut().and_then(|o| o.remove("_ids"));
                 let r = api.native(verb, &path, if body.is_null() { None } else { Some(body) })?;
+                if matches!(path.as_str(), "share" | "playlist")
+                    && verb == "POST"
+                    && field(&r, "id").is_empty()
+                {
+                    return Err(
+                        "Сервер не вернул ID. Обновите список перед повторной попыткой".to_owned(),
+                    );
+                }
                 if path == "playlist"
                     && let Some(ids) = ids
                     && ids.as_array().is_some_and(|a| !a.is_empty())

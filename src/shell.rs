@@ -270,6 +270,9 @@ impl Deck {
                 move |s, _, cx| s.go(label, path, cx),
             )
             .h(px(36.))
+            .when(narrow, |b| {
+                b.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label).build(w, cx))
+            })
             .gap_3()
             .when(!narrow, |b| b.justify_start())
             .when(!selected, |b| b.text_color(p.fg.opacity(0.84)));
@@ -311,11 +314,11 @@ impl Deck {
         let p = paint(cx);
         let apple = self.layout() == 0;
         let logged = self.api.is_some();
-        let compact = width < 860.;
+        let compact = width < if apple { 1060. } else { 860. };
         let mut bar = row().flex_1().min_w_0().gap_1().pr_2().text_size(px(13.));
         if !compact && logged {
             bar = bar.child(self.brand(31.).pl_1().w(px(182.)))
-        } else {
+        } else if width >= 600. || !logged {
             bar = bar.child(self.logo(28.).into_any_element())
         }
         if logged {
@@ -323,9 +326,11 @@ impl Deck {
                 .child(btn(cx, "back", "chevron-left", "", false, |s, _, cx| {
                     s.back(cx)
                 }))
-                .child(btn(cx, "reload", "refresh-cw", "", false, |s, _, cx| {
-                    s.refresh(cx)
-                }));
+                .when(width >= 600., |b| {
+                    b.child(btn(cx, "reload", "refresh-cw", "", false, |s, _, cx| {
+                        s.refresh(cx)
+                    }))
+                });
             if apple {
                 bar = bar
                     .child(gap())
@@ -344,7 +349,7 @@ impl Deck {
                     )
                     .child(gap())
             }
-            if !compact {
+            if !compact && width > 1130. {
                 bar = bar.child(btn(
                     cx,
                     "lyrics",
@@ -562,9 +567,11 @@ impl Deck {
             .when(self.layout() == 0, |d| {
                 d.bg(p.card).rounded(px(8.)).px_2().py_1()
             })
-            .child(self.art(song, 34., cx))
+            .when(width >= 155., |r| r.child(self.art(song, 34., cx)))
             .child(info)
-            .when(m.active, |r| r.child(text(time(m.position), 11., p.dim)));
+            .when(m.active && width >= 205., |r| {
+                r.child(text(time(m.position), 11., p.dim))
+            });
         col()
             .relative()
             .flex_shrink_0()
@@ -585,7 +592,10 @@ impl Render for Deck {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let p = paint(cx);
         let width = f32::from(w.viewport_size().width);
-        let narrow = width < 870. || self.layout() == 2 || self.prefs["compact"] == true;
+        let narrow = width < 870.
+            || (!self.drawer.is_empty() && width < 1050.)
+            || self.layout() == 2
+            || self.prefs["compact"] == true;
         let apple = self.layout() == 0;
         let mut root = col()
             .size_full()
@@ -593,10 +603,36 @@ impl Render for Deck {
             .text_color(p.fg)
             .text_size(px(14.))
             .overflow_hidden()
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                let k = &e.keystroke;
+                let ctrl = k.modifiers.control || k.modifiers.platform;
+                if k.key == "escape" {
+                    s.drawer.clear();
+                    s.form.clear();
+                    w.blur(cx);
+                } else if s.api.is_none() {
+                    return;
+                } else if ctrl && k.key == "f" {
+                    s.drawer.clear();
+                    s.search.read(cx).focus_handle(cx).focus(w, cx);
+                } else if s.search.read(cx).focus_handle(cx).is_focused(w) || s.drawer == "editor" {
+                    return;
+                } else {
+                    match k.key.as_str() {
+                        "space" if !ctrl => s.toggle(cx),
+                        "left" if ctrl => s.step(-1, cx),
+                        "right" if ctrl => s.step(1, cx),
+                        "r" if ctrl => s.refresh(cx),
+                        _ => return,
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(self.header(width, cx));
         let mut body = row().flex_1().min_h_0().items_stretch();
         let drawer = !self.drawer.is_empty();
-        let hide = drawer && width < 850.;
+        let hide = drawer && (width < 850. || self.drawer == "cover");
         if self.api.is_some() {
             if !hide {
                 let nav = if narrow { 58. } else { 196. };
@@ -657,9 +693,35 @@ impl Render for Deck {
                     .child(main.child(self.content(canvas, cx)));
             }
         } else if !hide {
-            body = body.child(self.signin(width, cx))
+            body = body.child(self.signin(width - if drawer { 340. } else { 0. }, cx))
         }
-        if drawer {
+        if self.drawer == "cover" {
+            let n = (f32::from(w.viewport_size().height) - 190.)
+                .min(width - 64.)
+                .max(120.);
+            body = row().flex_1().justify_center().child(
+                col()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        self.art(&self.detail, n, cx)
+                            .id("full-cover")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.drawer.clear();
+                                cx.notify()
+                            })),
+                    )
+                    .child(btn(
+                        cx,
+                        "hide-art",
+                        "x",
+                        "Закрыть",
+                        false,
+                        |s, _, _| s.drawer.clear(),
+                    )),
+            );
+        } else if drawer {
             body = body.child(
                 self.draw_panel(w, cx)
                     .w(px(if hide { width } else { 340. })),

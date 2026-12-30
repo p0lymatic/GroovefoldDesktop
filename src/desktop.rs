@@ -140,8 +140,9 @@ impl Deck {
             }
         })
         .detach();
-        cx.subscribe_in(&search, w, |s, _, e, _, cx| {
+        cx.subscribe_in(&search, w, |s, _, e, w, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
+                w.blur(cx);
                 s.find(cx)
             }
         })
