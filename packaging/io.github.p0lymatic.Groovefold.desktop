@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Groovefold
+GenericName=Music Player
+GenericName[ru]=Музыкальный плеер
+Exec=groovefold-desktop
+Icon=io.github.p0lymatic.Groovefold
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+StartupNotify=true
