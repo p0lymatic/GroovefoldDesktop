@@ -26,6 +26,21 @@ fn album(a: &mut V) {
     }
 }
 fn feed(api: &Api, path: &str) -> Result<V, String> {
+    if path == "integrations" {
+        return Ok(
+            json!({"lastfm":api.native("GET","lastfm/link",None).ok(),"listenbrainz":api.native("GET","listenbrainz/link",None).ok()}),
+        );
+    }
+    if matches!(path, "soul-config" | "soul-queue") {
+        return api.request(
+            if path == "soul-config" {
+                "soulseek/config"
+            } else {
+                "soulseek/queue"
+            },
+            Some(json!({})),
+        );
+    }
     if path == "home" {
         let list = api.request(&albums("newest", 0), None)?;
         return Ok(json!({"recent":list["albumList2"]["album"]}));
@@ -40,6 +55,7 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         let prefix = folder.trim_start_matches('/');
         let mut dirs = std::collections::BTreeSet::new();
         let mut tracks = vec![];
+        let mut previous = None;
         for i in 0.. {
             let page = api.native(
                 "GET",
@@ -51,6 +67,11 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
                 None,
             )?;
             let a = page.as_array().ok_or("Нет списка треков")?;
+            let first = a.first().map(|t| field(t, "id").to_owned());
+            if first.is_some() && previous == first {
+                return Err("Сервер не поддерживает постраничный запрос файлов".into());
+            }
+            previous = first;
             for track in a {
                 let name = field(track, "path");
                 if let Some(path) = name.strip_prefix(prefix) {

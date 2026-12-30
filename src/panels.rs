@@ -61,7 +61,7 @@ impl Deck {
         out = out.child(bold("Цветовая схема", 14., p.fg));
         let mut choices = div().flex().flex_wrap().gap_2();
         for (i, (name, _)) in COLORS.iter().enumerate() {
-            let active = i == self.scheme();
+            let active = i == self.scheme() && self.prefs["custom"].is_null();
             let c = skin::palette(i, self.light);
             let mut dots = row().gap(px(3.));
             for color in [c[0], c[2], c[5], c[3]] {
@@ -128,7 +128,42 @@ impl Deck {
                 s.persist()
             },
         ));
+        out = out.child(btn(
+            cx,
+            "custom",
+            "palette",
+            "Своя палитра",
+            !self.prefs["custom"].is_null(),
+            |s, w, cx| {
+                let mut v = json!({});
+                for (key, n) in ["base", "nav", "card", "fg", "dim", "accent"]
+                    .into_iter()
+                    .zip(skin::palette(s.scheme(), s.light))
+                {
+                    let color = s.prefs["custom"][key].as_u64().unwrap_or(n as u64);
+                    v[key] = json!(format!("#{color:06X}"))
+                }
+                s.editor("custom", "Своя палитра", v, w, cx)
+            },
+        ));
         if self.api.is_some() {
+            out = out
+                .child(btn(
+                    cx,
+                    "links",
+                    "activity",
+                    "Скробблинг",
+                    false,
+                    |s, _, cx| s.go("Скробблинг", "integrations", cx),
+                ))
+                .child(btn(
+                    cx,
+                    "players",
+                    "headphones",
+                    "Плееры",
+                    false,
+                    |s, _, cx| s.go("Плееры", "nd/player", cx),
+                ));
             out = out.child(bold("Формат потока", 14., p.fg));
             let mut q = div().flex().flex_wrap().gap_1();
             for (i, (name, _)) in QUALITY.iter().enumerate() {
@@ -329,6 +364,10 @@ impl Deck {
                     )
                 }
             }
+        } else if k == "editor" {
+            body = self.edit_view(cx)
+        } else if k == "picker" {
+            body = self.picker(cx)
         } else {
             body = self.detail_panel(cx)
         }
@@ -418,6 +457,27 @@ impl Deck {
                 }
             }
         }
+        if key == "playlist" {
+            line = line
+                .child(btn(cx, "rename", "pencil", "", false, |s, w, cx| {
+                    s.editor(
+                        "playlist",
+                        "Изменить плейлист",
+                        s.data["playlist"].clone(),
+                        w,
+                        cx,
+                    )
+                }))
+                .child(btn(cx, "remove", "trash-2", "", false, |s, w, cx| {
+                    let v = s.data["playlist"].clone();
+                    s.confirm_delete(
+                        format!("playlist/{}", encode(field(&v, "id"))),
+                        name(&v),
+                        w,
+                        cx,
+                    )
+                }))
+        }
         line = line.child(btn(
             cx,
             "detail-info",
@@ -465,7 +525,7 @@ impl Deck {
         row().gap_4().child(pic).child(info.child(line))
     }
     pub fn extra(&self, cx: &Cx) -> Div {
-        let mut out = col().gap_2();
+        let mut out = self.manage(cx);
         if self.route == "getPlaylists" {
             out = out.child(btn(
                 cx,
@@ -481,46 +541,14 @@ impl Deck {
     fn detail_panel(&self, cx: &Cx) -> Div {
         let p = paint(cx);
         let t = &self.detail;
-        if self.drawer == "create" {
-            return col()
-                .gap_3()
-                .child(Input::new(&self.form[0].1))
-                .child(primary(
-                    btn(
-                        cx,
-                        "submit",
-                        "check",
-                        "Создать",
-                        false,
-                        |s, _, cx| {
-                            let name = value(&s.form[0].1, cx);
-                            if name.trim().is_empty() {
-                                return;
-                            }
-                            let ids = if s.action == "queue" {
-                                s.music
-                                    .as_ref()
-                                    .unwrap()
-                                    .queue
-                                    .iter()
-                                    .filter(|v| v["streamUrl"].is_null())
-                                    .map(|v| v["id"].clone())
-                                    .collect()
-                            } else {
-                                vec![]
-                            };
-                            s.post("createPlaylist", json!({"name":name,"songId":ids}), cx);
-                            s.drawer.clear()
-                        },
-                    ),
-                    p,
-                ));
-        }
         let mut out = col()
             .gap_2()
             .child(self.art(t, 300., cx))
             .child(bold(name(t).to_owned(), 18., p.fg))
             .child(text(field(t, "artist").to_owned(), 14., p.dim));
+        if self.drawer == "track" || self.drawer == "info" && !self.route.starts_with("getArtist") {
+            out = out.child(self.file_actions(cx))
+        }
         if self.drawer == "track" {
             out = out
                 .child(btn(
@@ -598,22 +626,28 @@ impl Deck {
             "comment",
         ] {
             if !t[k].is_null() {
-                out = out.child(
-                    div().text_color(p.dim).child(format!(
+                out = out.child(div().text_color(p.dim).child(format!(
                         "{k}    {}",
                         t[k].as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| t[k].to_string())
-                    )),
-                )
+                    )))
             }
         }
         out
     }
     fn new_playlist(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.action = self.drawer.clone();
-        self.form = vec![("name".into(), edit("Название плейлиста", "", false, w, cx))];
-        self.detail = json!({"_title":"Новый плейлист"});
-        self.panel("create", w, cx)
+        let ids = if self.drawer == "queue" {
+            self.music
+                .as_ref()
+                .unwrap()
+                .queue
+                .iter()
+                .filter_map(|v| v["id"].as_str())
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        self.editor("playlist", "Новый плейлист", json!({"_ids":ids}), w, cx)
     }
 }

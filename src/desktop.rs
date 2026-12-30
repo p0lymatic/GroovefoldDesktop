@@ -4,6 +4,7 @@ mod catalog;
 mod library;
 mod panels;
 mod player;
+mod resources;
 mod shell;
 mod skin;
 use api::{Api, LoginMode, encode};
