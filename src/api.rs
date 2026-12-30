@@ -81,7 +81,7 @@ impl Api {
         if cookie.is_empty() {
             return Err("Сервер не выдал сессию".into());
         }
-        if cookie.starts_with("__Secure-") && url.scheme() != "https" {
+        if cookie.starts_with("__Secure-") && !api.base.starts_with("https://") {
             return Err("Для этой сессии нужен HTTPS".into());
         }
         api.cookie = cookie;
