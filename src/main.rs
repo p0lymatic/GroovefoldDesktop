@@ -1,6 +1,7 @@
 mod api;
 mod audio;
 mod catalog;
+mod theme;
 use api::{Api, encode};
 use audio::Audio;
 use catalog::*;
@@ -574,6 +575,7 @@ fn enter(win: &gtk::ApplicationWindow, api: Api) {
     let status = label("", "dim");
     status.set_max_width_chars(40);
     tools.append(&status);
+    tools.append(&theme::menu(&root, &bar));
     content.append(&tools);
     let page = panel(false, 14);
     page.add_css_class("page");
@@ -682,13 +684,7 @@ fn main() {
             .default_width(1140)
             .default_height(770)
             .build();
-        let css = gtk::CssProvider::new();
-        css.load_from_data(include_str!("style.css"));
-        gtk::style_context_add_provider_for_display(
-            &gtk::prelude::WidgetExt::display(&win),
-            &css,
-            800,
-        );
+        theme::init(&win);
         login(&win);
         win.present();
         glib::timeout_add_local(Duration::from_millis(350), || {
