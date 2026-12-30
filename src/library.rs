@@ -26,6 +26,9 @@ fn album(a: &mut V) {
     }
 }
 fn feed(api: &Api, path: &str) -> Result<V, String> {
+    if let Some(dir) = path.strip_prefix("files/") {
+        return api.request("music/list", Some(json!({"path":dir})));
+    }
     if path == "integrations" {
         return Ok(
             json!({"lastfm":api.native("GET","lastfm/link",None).ok(),"listenbrainz":api.native("GET","listenbrainz/link",None).ok()}),

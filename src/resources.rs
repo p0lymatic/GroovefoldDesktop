@@ -1,6 +1,15 @@
 use super::*;
 fn fields(kind: &str) -> &'static [(&'static str, &'static str)] {
     match kind {
+        "tags" => &[
+            ("title", "Название"),
+            ("artist", "Исполнитель"),
+            ("album", "Альбом"),
+            ("albumartist", "Исполнитель альбома"),
+            ("genre", "Жанр"),
+            ("date", "Дата"),
+            ("tracknumber", "Номер трека"),
+        ],
         "playlist" => &[
             ("name", "Название"),
             ("comment", "Описание"),
@@ -65,6 +74,9 @@ fn short(v: &V) -> String {
 impl Deck {
     pub fn editor(&mut self, kind: &str, title: &str, mut v: V, w: &mut Window, cx: &mut Cx) {
         self.message.clear();
+        if !v.is_object() {
+            v = json!({})
+        }
         self.action = kind.into();
         self.form.clear();
         v["_title"] = json!(title);
@@ -220,6 +232,18 @@ impl Deck {
             verb = "PUT"
         }
         match kind.as_str() {
+            "tags" => {
+                let changes = body.as_object_mut().unwrap();
+                changes.retain(|key, value| {
+                    self.detail[key] != *value && !(self.detail[key].is_null() && *value == "")
+                });
+                if changes.is_empty() {
+                    self.drawer.clear();
+                    return;
+                }
+                path = "gf/music/save".into();
+                body = json!({"path":self.detail["_path"],"version":self.detail["_version"],"tags":changes})
+            }
             "player" => {
                 let mut all = self.detail.clone();
                 let obj = all.as_object_mut().unwrap();
@@ -375,6 +399,65 @@ impl Deck {
     pub fn manage(&self, cx: &Cx) -> Div {
         let p = paint(cx);
         let mut out = col().gap_2().flex_shrink_0();
+        if let Some(path) = self.route.strip_prefix("files/") {
+            if let Some((parent, _)) = path
+                .rsplit_once('/')
+                .or_else(|| (!path.is_empty()).then_some(("", "")))
+            {
+                let target = format!("files/{parent}");
+                out = out.child(btn(
+                    cx,
+                    "up",
+                    "arrow-up",
+                    "Вверх",
+                    false,
+                    move |s, _, cx| s.go("Файлы", &target, cx),
+                ))
+            }
+            if let Some(entries) = self.data["entries"].as_array() {
+                for (i, item) in entries.iter().enumerate() {
+                    let name = field(item, "name");
+                    let file = if path.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{path}/{name}")
+                    };
+                    let folder = item["folder"] == true;
+                    let mut line = row().gap_1().py_2().px_3().bg(p.card).rounded_md();
+                    if folder {
+                        let route = format!("files/{file}");
+                        let label = name.to_owned();
+                        line = line.child(
+                            btn(cx, ("open", i), "folder", name, false, move |s, _, cx| {
+                                s.go(&label, &route, cx)
+                            })
+                            .justify_start()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                        )
+                    } else {
+                        line = line.child(text(name.to_owned(), 14., p.fg).flex_1())
+                    }
+                    if item["editable"] == true {
+                        let f = file.clone();
+                        line = line.child(btn(
+                            cx,
+                            ("tags", i),
+                            "pencil",
+                            "",
+                            false,
+                            move |s, w, cx| s.read_metadata(true, f.clone(), w, cx),
+                        ))
+                    }
+                    out=out.child(line.child(btn(cx,("file-del",i),"trash-2","",false,move|s,w,cx|{
+                        let what=if folder{"папку со всем содержимым"}else{"файл"};
+                        s.editor("confirm","Удаление с сервера",json!({"_note":format!("Безвозвратно удалить {what} «{file}»?"),"_path":"gf/music/delete","_body":{"path":file,"folder":folder}}),w,cx)
+                    })))
+                }
+            }
+            return out;
+        }
         if self.route == "admin" {
             let mut links = vec![
                 ("users", "Пользователи", "nd/user"),
@@ -386,6 +469,7 @@ impl Deck {
                 ("activity", "Сканирование", "getScanStatus"),
             ];
             if !self.api.as_ref().unwrap().direct() {
+                links.push(("folder", "Файлы и теги", "files/"));
                 links.push(("soulseek", "Настройки Soulseek", "soul-config"))
             }
             for (icon, title, path) in links {
@@ -632,6 +716,32 @@ impl Deck {
             false,
             move |s, w, cx| s.share(what, &s.detail.clone(), w, cx),
         ));
+        if what == "song" && self.api.as_ref().unwrap().user["isAdmin"] == true {
+            out = out.child(btn(
+                cx,
+                "inspect",
+                "info",
+                "Метаданные сервера",
+                false,
+                |s, w, cx| s.read_metadata(false, field(&s.detail, "id").to_owned(), w, cx),
+            ));
+            let path = field(&self.detail, "path").to_owned();
+            if !path.is_empty()
+                && songs(&self.api.as_ref().unwrap().config["musicTagFormats"])
+                    .iter()
+                    .filter_map(V::as_str)
+                    .any(|ext| path.to_lowercase().ends_with(ext))
+            {
+                out = out.child(btn(
+                    cx,
+                    "edit-tags",
+                    "pencil",
+                    "Изменить теги",
+                    false,
+                    move |s, w, cx| s.read_metadata(true, path.clone(), w, cx),
+                ))
+            }
+        }
         out = out.child(btn(
             cx,
             "save-file",
@@ -967,5 +1077,44 @@ impl Deck {
             }
         }
         out
+    }
+}
+impl Deck {
+    fn read_metadata(&mut self, edit_tags: bool, path: String, w: &mut Window, cx: &mut Cx) {
+        let api = self.api.clone().unwrap();
+        self.detail = json!({"_title":"Метаданные","_text":"Загрузка…","_path":path});
+        self.panel("metadata", w, cx);
+        let rev = self.revision;
+        let key = path.clone();
+        let job = cx.background_spawn(async move {
+            if edit_tags {
+                api.request("music/tags", Some(json!({"path":key})))
+            } else {
+                api.native("GET", &format!("inspect?id={}", encode(&key)), None)
+            }
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                if s.revision != rev || s.drawer != "metadata" || s.detail["_path"] != path {
+                    return;
+                }
+                match result {
+                    Ok(mut v) if edit_tags && v["tags"].is_object() => {
+                        let mut tags = v["tags"].take();
+                        tags["_version"] = v["version"].take();
+                        tags["_path"] = json!(path);
+                        s.editor("tags", "Изменить теги", tags, w, cx)
+                    }
+                    Ok(v) => {
+                        s.detail["_text"] =
+                            json!(serde_json::to_string_pretty(&v).unwrap_or_default())
+                    }
+                    Err(e) => s.detail["_text"] = json!(e),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
     }
 }

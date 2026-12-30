@@ -164,6 +164,22 @@ impl Deck {
                     false,
                     |s, _, cx| s.go("Плееры", "nd/player", cx),
                 ));
+            let api = self.api.as_ref().unwrap();
+            for (key, label, icon) in [
+                ("classicUrl", "Открыть Navidrome", "arrow-up-right"),
+                ("uploadUrl", "Загрузить музыку", "upload"),
+            ] {
+                if let Some(url) = api.config[key]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .and_then(|path| url::Url::parse(api.site()).ok()?.join(path).ok())
+                    .filter(|u| matches!(u.scheme(), "http" | "https"))
+                {
+                    out = out.child(btn(cx, key, icon, label, false, move |_, _, cx| {
+                        cx.open_url(url.as_str())
+                    }))
+                }
+            }
             out = out.child(bold("Формат потока", 14., p.fg));
             let mut q = div().flex().flex_wrap().gap_1();
             for (i, (name, _)) in QUALITY.iter().enumerate() {
@@ -364,6 +380,8 @@ impl Deck {
                     )
                 }
             }
+        } else if k == "metadata" {
+            body = body.child(div().child(field(&self.detail, "_text").to_owned()))
         } else if k == "editor" {
             body = self.edit_view(cx)
         } else if k == "picker" {
@@ -464,6 +482,23 @@ impl Deck {
                     )
                 }
             }
+        }
+        if key == "artist" {
+            let id = encode(field(v, "id"));
+            line = line.child(btn(
+                cx,
+                "artist-radio",
+                "radio",
+                "Радио",
+                false,
+                move |s, _, cx| {
+                    s.go(
+                        "Радио по артисту",
+                        &format!("getSimilarSongs2?id={id}&count=30"),
+                        cx,
+                    )
+                },
+            ))
         }
         if key == "playlist" {
             line = line
