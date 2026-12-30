@@ -1,7 +1,11 @@
 mod api;
 mod audio;
+#[cfg(target_os = "linux")]
+mod bus;
 mod catalog;
 mod library;
+#[cfg(target_os = "linux")]
+mod media;
 mod panels;
 mod player;
 mod resources;
@@ -280,6 +284,10 @@ impl Deck {
 fn main() {
     gpui_platform::application().with_assets(Assets).run(|cx| {
         gpui_component::init(cx);
+        #[cfg(target_os = "linux")]
+        if let Err(e) = bus::init() {
+            eprintln!("MPRIS: {e}")
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

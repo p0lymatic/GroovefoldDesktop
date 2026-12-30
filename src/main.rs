@@ -1,6 +1,7 @@
 mod api;
 mod audio;
 mod catalog;
+mod media;
 mod mpris;
 mod theme;
 use api::{Api, encode};

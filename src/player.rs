@@ -247,6 +247,8 @@ impl Deck {
         )
     }
     pub fn tick(&mut self, cx: &mut Cx) {
+        #[cfg(target_os = "linux")]
+        bus::poll(self, cx);
         let Some(p) = &mut self.music else { return };
         if (self.route == "home" || self.route == "getNowPlaying" || !self.follow.is_empty())
             && p.live_at.elapsed().as_secs() >= 12
