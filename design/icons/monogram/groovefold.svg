@@ -18,14 +18,14 @@
       <stop offset="1" stop-color="#ff9e59"/>
     </linearGradient>
     <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="120" y1="100" x2="137" y2="172">
-      <stop stop-color="#fff7e4"/>
-      <stop offset=".47" stop-color="#fff7e4"/>
+      <stop stop-color="#ffeabb"/>
+      <stop offset=".47" stop-color="#ffeabb"/>
       <stop offset="1" stop-color="#ff9e59"/>
     </linearGradient>
     <linearGradient id="crease" gradientUnits="userSpaceOnUse" x1="141" y1="141" x2="150" y2="150">
-      <stop stop-color="#fff7e4" stop-opacity="0"/>
-      <stop offset=".88" stop-color="#fff7e4" stop-opacity=".12"/>
-      <stop offset="1" stop-color="#fff7e4" stop-opacity=".58"/>
+      <stop stop-color="#ffeabb" stop-opacity="0"/>
+      <stop offset=".88" stop-color="#ffeabb" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#ffeabb" stop-opacity=".58"/>
     </linearGradient>
   </defs>
   <path fill="url(#vinyl)" d="

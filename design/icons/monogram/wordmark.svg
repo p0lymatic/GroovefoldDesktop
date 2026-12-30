@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="701" height="108" viewBox="-4 -31 701 108">
+  <title>Groovefold</title>
+  <g fill="currentColor" fill-rule="evenodd">
+    <g transform="translate(0 0)" ><path d="M93.4 -1.5 L75.4 8.68 A29.2 29.2 0 1 0 77 34 H51 Q51 22 46 16 H99.4 A49.7 49.7 0 1 1 93.4 -1.5Z"/></g>
+    <g transform="translate(108 0)" ><path d="M0 72V1H19V12C23 4 31 -1 43 0V20C28 19 20 24 20 40V72Z"/></g>
+    <g transform="translate(152 0)" ><path d="M36 -1 A37 37 0 1 1 36 73 A37 37 0 0 1 36 -1 Z M36 17 A19 19 0 0 0 36 55 A19 19 0 0 0 36 17 Z"/></g>
+    <g transform="translate(230 0)" ><path d="M36 -1 A37 37 0 1 1 36 73 A37 37 0 0 1 36 -1 Z M36 17 A19 19 0 0 0 36 55 A19 19 0 0 0 36 17 Z"/></g>
+    <g transform="translate(303 0)" ><path d="M0 1H22L38 49L54 1H75L48 72H27Z"/></g>
+    <g transform="translate(378 0)" ><path d="M72 42H19C22 58 43 62 55 48L69 56C63 67 52 73 36 73A37 37 0 0 1 36 -1C58 -1 75 14 72 42Z M19 29H54C51 11 23 11 19 29Z"/></g>
+    <g transform="translate(456 0)" ><path d="M12 72V18H1V1H12V-1 Q12 -28 48 -27 L44 -10 Q32 -10 32 1H48V18H32V72Z"/></g>
+    <g transform="translate(510 0)" ><path d="M36 -1 A37 37 0 1 1 36 73 A37 37 0 0 1 36 -1 Z M36 17 A19 19 0 0 0 36 55 A19 19 0 0 0 36 17 Z"/></g>
+    <g transform="translate(591 0)" ><path d="M0 72V-26H20V72Z"/></g>
+    <g transform="translate(620 0)" ><path d="M53 72V65C41 79 0 78 0 36C0 -2 35 -9 53 7V-26H73V72Z M20 36A17.5 19 0 1 0 55 36 A17.5 19 0 1 0 20 36Z"/></g>
+  </g>
+</svg>
