@@ -12,7 +12,7 @@ makedepends=('rust' 'pkgconf')
 optdepends=('xdg-desktop-portal: system file dialogs')
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
-options=('!strip')
+options=('!strip' '!lto')
 
 prepare() {
     cd "${_source_dir:-$srcdir/$pkgname-$pkgver}"
