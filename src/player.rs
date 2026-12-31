@@ -169,10 +169,15 @@ impl Deck {
         p.change();
         p.audio.cmd(&["loadfile", &url, "replace"]);
         p.pause(false);
-        self.lyrics.clear();
+        self.lyrics = lyrics::TrackLyrics::default();
+        self.lyrics_for.clear();
+        self.lyrics_loading = false;
+        self.lyrics_offset = 0.0;
+        self.lyrics_manual_at = None;
+        self.last_lyric_line = None;
         if !p.radio {
             self.post("scrobble", json!({"id":id,"submission":false}), cx);
-            if self.drawer == "lyrics" {
+            if self.drawer == "lyrics" || self.fullscreen {
                 self.load_lyrics(cx)
             }
         }
@@ -215,36 +220,107 @@ impl Deck {
             },
         )
     }
-    pub fn load_lyrics(&self, cx: &mut Cx) {
-        let Some(song) = self.music.as_ref().and_then(Music::current) else {
+    pub fn load_lyrics(&mut self, cx: &mut Cx) {
+        let Some(song) = self.music.as_ref().and_then(Music::current).cloned() else {
+            self.lyrics = lyrics::TrackLyrics::default();
+            self.lyrics_for.clear();
+            self.lyrics_loading = false;
             return;
         };
-        let id = song["id"].clone();
-        let api = self.api.clone().unwrap();
-        let path = format!("getLyricsBySongId?id={}", encode(field(song, "id")));
+        let id = field(&song, "id").to_owned();
+        if id.is_empty() {
+            return;
+        }
+        if self.lyrics_for == id && (!self.lyrics.is_empty() || self.lyrics_loading) {
+            return;
+        }
+        if let Some(cached) = self.lyrics_cache.get(&id).cloned() {
+            self.lyrics = cached;
+            self.lyrics_for = id;
+            self.lyrics_loading = false;
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let online = self.online_lyrics();
+        let session = self.session;
+        self.lyrics = lyrics::TrackLyrics::default();
+        self.lyrics_for = id.clone();
+        self.lyrics_loading = true;
         work(
             cx,
-            move || api.request(&path, None),
-            move |s, r, _| {
-                if let Some(song) = s.music.as_ref().and_then(Music::current)
-                    && song["id"] == id
-                {
-                    s.lyrics =
-                        songs(&r.unwrap_or_default()["lyricsList"]["structuredLyrics"][0]["line"])
-                            .iter()
-                            .map(|l| {
-                                (
-                                    l["start"].as_f64().map(|t| t / 1000.),
-                                    field(l, "value").to_string(),
-                                )
-                            })
-                            .collect();
-                    if s.lyrics.is_empty() {
-                        s.lyrics = field(song, "lyrics").lines().map(lrc).collect()
+            move || lyrics::fetch_for_song(&api, &song, online),
+            move |s, res, _| {
+                if s.session != session {
+                    return;
+                }
+                if !res.is_empty() {
+                    if s.lyrics_cache.len() >= 64 {
+                        s.lyrics_cache.clear();
                     }
+                    s.lyrics_cache.insert(id.clone(), res.clone());
+                }
+                if s.music
+                    .as_ref()
+                    .and_then(Music::current)
+                    .is_some_and(|cur| field(cur, "id") == id)
+                {
+                    s.lyrics = res;
+                    s.lyrics_for = id;
+                    s.lyrics_loading = false;
+                    s.last_lyric_line = None;
                 }
             },
         )
+    }
+    pub fn scroll_lyrics_to_active(&mut self) {
+        let Some(m) = &self.music else { return };
+        if !self.lyrics.synced || self.lyrics.is_empty() {
+            return;
+        }
+        if self
+            .lyrics_manual_at
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+        {
+            return;
+        }
+        let pos = (m.position + self.lyrics_offset).max(0.0);
+        let Some(active) = self.lyrics.active_index(pos) else {
+            return;
+        };
+        // Scroll child index offset: child 0 may be interlude spacer, we give the lines container its own scroll handle
+        // where each line is a direct child at index `active`.
+        let handle = &self.lyrics_scroll;
+        let viewport = handle.bounds();
+        if f32::from(viewport.size.height) <= 1.0 {
+            return;
+        }
+        let Some(item) = handle.bounds_for_item(active) else {
+            return;
+        };
+        let focal = viewport.top() + viewport.size.height * 0.36;
+        let desired = f32::from(focal - item.top());
+        let min_y = -f32::from(handle.max_offset().y).max(0.0);
+        let target = desired.clamp(min_y, 0.0);
+        let cur = f32::from(handle.offset().y);
+        let next = if self.reduce_motion() || (target - cur).abs() < 0.75 {
+            target
+        } else {
+            cur + (target - cur) * 0.22
+        };
+        if (next - cur).abs() > 0.2 || self.last_lyric_line != Some(active) {
+            handle.set_offset(point(px(0.), px(next)));
+            self.last_lyric_line = Some(active);
+        }
+    }
+    pub fn tick_fast(&mut self, cx: &mut Cx) {
+        let Some(p) = &mut self.music else { return };
+        if !p.active || p.paused {
+            return;
+        }
+        p.position = p.audio.number("time-pos");
+        p.duration = p.audio.number("duration");
+        self.scroll_lyrics_to_active();
+        cx.notify();
     }
     pub fn tick(&mut self, cx: &mut Cx) {
         #[cfg(target_os = "linux")]
@@ -260,11 +336,32 @@ impl Deck {
         if p.sync_at.is_some_and(|t| t.elapsed().as_millis() > 1500) {
             p.sync_at = None;
             if self.prefs["sync"] == true && !p.queue.is_empty() && !p.radio {
-                let data = json!({"ids":p.queue.iter().map(|v|&v["id"]).collect::<Vec<_>>(),"current":p.index,"position":(p.position*1000.) as u64});
+                let ids = p.queue.iter().map(|v| v["id"].clone()).collect::<Vec<_>>();
+                let current_idx = p.index;
+                let current_id = p
+                    .current()
+                    .map(|v| field(v, "id").to_owned())
+                    .unwrap_or_default();
+                let pos_ms = (p.position * 1000.) as u64;
                 let api = self.api.clone().unwrap();
                 work(
                     cx,
-                    move || api.native("PUT", "queue", Some(data)),
+                    move || {
+                        if api.has_native() {
+                            api.native(
+                                "PUT",
+                                "queue",
+                                Some(
+                                    json!({"ids": ids, "current": current_idx, "position": pos_ms}),
+                                ),
+                            )
+                        } else {
+                            api.request(
+                                "savePlayQueue",
+                                Some(json!({"id": ids, "current": current_id, "position": pos_ms})),
+                            )
+                        }
+                    },
                     |s, r, _| {
                         if let Err(e) = r {
                             s.message = e
@@ -300,15 +397,24 @@ impl Deck {
         }
         p.position = p.audio.number("time-pos");
         p.duration = p.audio.number("duration");
-        cx.notify();
-        if p.radio || p.position <= 0. {
-            return;
+        let scrobble_id = if !p.radio && p.position > 0. {
+            let submit =
+                !p.submitted && p.duration > 0. && p.position >= (p.duration / 2.).min(240.);
+            if submit || p.last.elapsed().as_secs() > 40 {
+                p.submitted |= submit;
+                p.last = Instant::now();
+                Some((p.queue[p.index]["id"].clone(), submit))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if self.drawer == "lyrics" || self.fullscreen {
+            self.scroll_lyrics_to_active();
         }
-        let submit = !p.submitted && p.duration > 0. && p.position >= (p.duration / 2.).min(240.);
-        if submit || p.last.elapsed().as_secs() > 40 {
-            p.submitted |= submit;
-            p.last = Instant::now();
-            let id = p.queue[p.index]["id"].clone();
+        cx.notify();
+        if let Some((id, submit)) = scrobble_id {
             self.post("scrobble", json!({"id":id,"submission":submit}), cx)
         }
     }
@@ -319,13 +425,4 @@ pub fn random(n: usize) -> usize {
         .unwrap_or_default()
         .subsec_nanos() as usize
         % n.max(1)
-}
-fn lrc(line: &str) -> (Option<f64>, String) {
-    if let Some((tag, text)) = line.strip_prefix('[').and_then(|v| v.split_once(']'))
-        && let Some((m, s)) = tag.split_once(':')
-        && let (Ok(m), Ok(s)) = (m.parse::<f64>(), s.parse::<f64>())
-    {
-        return (Some(m * 60. + s), text.into());
-    }
-    (None, line.into())
 }

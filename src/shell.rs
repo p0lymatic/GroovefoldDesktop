@@ -1,10 +1,12 @@
 use super::*;
+
 pub fn row() -> Div {
     div().flex().flex_row().items_center()
 }
 pub fn col() -> Div {
     div().flex().flex_col()
 }
+
 #[derive(IntoElement)]
 pub struct Glyph(String, f32, f32);
 impl RenderOnce for Glyph {
@@ -27,9 +29,185 @@ pub fn text(t: impl Into<SharedString>, size: f32, c: Hsla) -> Div {
         .truncate()
         .child(t.into())
 }
-pub fn bold(t: impl Into<SharedString>, size: f32, c: Hsla) -> Div {
+pub fn medium(t: impl Into<SharedString>, size: f32, c: Hsla) -> Div {
+    text(t, size, c).font_weight(FontWeight::MEDIUM)
+}
+pub fn semibold(t: impl Into<SharedString>, size: f32, c: Hsla) -> Div {
     text(t, size, c).font_weight(FontWeight::SEMIBOLD)
 }
+pub fn mono(t: impl Into<SharedString>, size: f32, c: Hsla, cx: &App) -> Div {
+    text(t, size, c).font_family(Theme::global(cx).mono_font_family.clone())
+}
+pub fn plural_ru(n: u64, one: &'static str, few: &'static str, many: &'static str) -> String {
+    let m100 = n % 100;
+    let m10 = n % 10;
+    let word = if (11..=14).contains(&m100) {
+        many
+    } else if m10 == 1 {
+        one
+    } else if (2..=4).contains(&m10) {
+        few
+    } else {
+        many
+    };
+    format!("{n} {word}")
+}
+
+pub fn volume_icon(level: f64) -> &'static str {
+    if level <= 0.1 {
+        "volume-x"
+    } else if level < 34. {
+        "volume"
+    } else if level < 67. {
+        "volume-1"
+    } else {
+        "volume-2"
+    }
+}
+
+pub fn format_badge(song: &V, radio: bool) -> String {
+    if radio {
+        return "Эфир".into();
+    }
+    if song.is_null() {
+        return String::new();
+    }
+    let suffix = field(song, "suffix").to_ascii_uppercase();
+    if suffix.is_empty() {
+        return String::new();
+    }
+    if let Some(depth) = song["bitDepth"].as_u64().filter(|&d| d >= 24) {
+        return format!("{suffix} · {depth} bit");
+    }
+    if let Some(br) = song["bitRate"].as_u64().filter(|&b| b > 0) {
+        return format!("{suffix} · {br} kbps");
+    }
+    suffix
+}
+
+/// Applies Orbit flat island surface with a quiet hairline border.
+/// Light mode uses a soft neutral elevation shadow; dark mode relies on surface step + hairline.
+pub fn island(d: Div, p: skin::Paint, radius: f32) -> Div {
+    let base = d
+        .rounded(px(radius))
+        .bg(p.nav)
+        .border_1()
+        .border_color(p.line);
+    if !p.dark {
+        base.shadow(vec![BoxShadow {
+            color: black().opacity(0.06),
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(24.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+    } else {
+        base
+    }
+}
+
+/// Crisp flat toggle switch on the 4px grid.
+pub fn toggle_switch(on: bool, p: skin::Paint) -> Div {
+    let knob_left = if on { 18.0 } else { 2.0 };
+    let knob_color = if on { p.on } else { p.fg.opacity(0.88) };
+    div()
+        .relative()
+        .w(px(36.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(if on {
+            p.accent
+        } else {
+            p.fg.opacity(if p.dark { 0.16 } else { 0.18 })
+        })
+        .border_1()
+        .border_color(if on { p.accent } else { p.line })
+        .child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(px(knob_left))
+                .size(px(14.))
+                .rounded_full()
+                .bg(knob_color),
+        )
+}
+
+/// Compact 3-bar live audio level indicator (16x16px). Static unless actively playing.
+pub fn equalizer(
+    id: impl Into<ElementId>,
+    playing: bool,
+    color: Hsla,
+    reduce_motion: bool,
+) -> AnyElement {
+    let id = id.into();
+    let static_bars = || {
+        row()
+            .w(px(16.))
+            .h(px(16.))
+            .gap(px(2.))
+            .items_end()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(2.))
+                    .h(px(6.))
+                    .rounded(px(1.))
+                    .bg(color.opacity(0.75)),
+            )
+            .child(div().w(px(2.)).h(px(12.)).rounded(px(1.)).bg(color))
+            .child(
+                div()
+                    .w(px(2.))
+                    .h(px(8.))
+                    .rounded(px(1.))
+                    .bg(color.opacity(0.75)),
+            )
+    };
+    if !playing || reduce_motion {
+        return static_bars().into_any_element();
+    }
+    row()
+        .w(px(16.))
+        .h(px(16.))
+        .gap(px(2.))
+        .items_end()
+        .justify_center()
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(950))
+                .repeat_synced()
+                .with_max_fps(30.),
+            move |container, delta| {
+                let phase = delta * std::f32::consts::TAU;
+                let h1 = 4.0 + ((phase).sin() * 0.5 + 0.5) * 9.0;
+                let h2 = 4.0 + ((phase + 2.1).sin() * 0.5 + 0.5) * 10.0;
+                let h3 = 4.0 + ((phase + 4.2).sin() * 0.5 + 0.5) * 8.0;
+                container
+                    .child(div().w(px(2.)).h(px(h1)).rounded(px(1.)).bg(color))
+                    .child(div().w(px(2.)).h(px(h2)).rounded(px(1.)).bg(color))
+                    .child(div().w(px(2.)).h(px(h3)).rounded(px(1.)).bg(color))
+            },
+        )
+        .into_any_element()
+}
+
+/// Keyboard shortcut keycap in monospace.
+pub fn keycap(label: &str, p: skin::Paint, cx: &App) -> Div {
+    div()
+        .px_2()
+        .py_1()
+        .rounded(px(4.))
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.line)
+        .text_size(px(12.))
+        .font_family(Theme::global(cx).mono_font_family.clone())
+        .text_color(p.fg)
+        .child(label.to_owned())
+}
+
 pub fn btn(
     cx: &Cx,
     id: impl Into<ElementId>,
@@ -46,20 +224,24 @@ pub fn btn(
         .rounded(px(8.))
         .h(px(32.))
         .flex_shrink_0()
-        .px(px(if label.is_empty() { 7. } else { 11. }))
+        .px(px(if label.is_empty() { 8. } else { 12. }))
         .cursor_pointer()
         .text_color(if chosen { p.accent } else { p.dim })
         .bg(if chosen {
-            p.accent.opacity(0.13)
+            p.raised
         } else {
             transparent_black()
         })
-        .hover(move |s| s.bg(p.card).text_color(p.fg))
-        .active(move |s| s.bg(p.accent.opacity(0.24)))
-        .when(!glyph.is_empty(), |d| {
-            d.child(icon(glyph, if glyph == "soulseek" { 20. } else { 16. }))
+        .hover(move |s| s.bg(p.raised).text_color(p.fg))
+        .active(move |s| s.bg(p.card))
+        .when(!glyph.is_empty(), |d| d.child(icon(glyph, 16.)))
+        .when(!label.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_color(if chosen { p.fg } else { p.dim })
+                    .child(label.to_string()),
+            )
         })
-        .when(!label.is_empty(), |d| d.child(label.to_string()))
         .on_mouse_down(MouseButton::Left, |_, w, cx| {
             w.prevent_default();
             cx.stop_propagation()
@@ -73,11 +255,46 @@ pub fn btn(
 pub fn primary(b: Stateful<Div>, p: skin::Paint) -> Stateful<Div> {
     b.bg(p.accent)
         .text_color(p.on)
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |s| s.bg(p.accent.opacity(0.90)).text_color(p.on))
+        .active(move |s| s.bg(p.accent.opacity(0.80)).text_color(p.on))
+}
+pub fn primary_btn(
+    cx: &Cx,
+    id: impl Into<ElementId>,
+    glyph: &str,
+    label: &str,
+    click: impl Fn(&mut Deck, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let p = paint(cx);
+    primary(
+        row()
+            .id(id)
+            .justify_center()
+            .gap_2()
+            .rounded(px(8.))
+            .h(px(36.))
+            .flex_shrink_0()
+            .px_4()
+            .cursor_pointer()
+            .when(!glyph.is_empty(), |d| d.child(icon(glyph, 16.)))
+            .when(!label.is_empty(), |d| d.child(label.to_string()))
+            .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                w.prevent_default();
+                cx.stop_propagation()
+            })
+            .on_click(cx.listener(move |s, _, w, cx| {
+                cx.stop_propagation();
+                click(s, w, cx);
+                cx.notify()
+            })),
+        p,
+    )
 }
 pub fn gap() -> Div {
     div().flex_1().min_w_0()
 }
+
 const MENU: &[(&str, &str, &str)] = &[
     ("house", "Главная", "home"),
     ("activity", "Слушают", "getNowPlaying"),
@@ -94,17 +311,75 @@ const MENU: &[(&str, &str, &str)] = &[
     ("soulseek", "Soulseek", "soul"),
     ("shield", "Админ", "admin"),
 ];
+
 impl Deck {
     pub fn logo(&self, size: f32) -> impl IntoElement {
         img(self.logo.clone()).size(px(size)).flex_shrink_0()
     }
     fn brand(&self, n: f32) -> Div {
-        row().gap(px(n * 0.16)).child(self.logo(n)).child(Glyph(
+        row().gap_2().child(self.logo(n)).child(Glyph(
             "wordmark.svg".into(),
-            n * 3.22,
-            n * 0.5,
+            (n * 3.2).round(),
+            (n * 0.5).round(),
         ))
     }
+
+    pub fn skeleton_line(
+        &self,
+        id: impl Into<ElementId>,
+        width_frac: f32,
+        height: f32,
+        color: Hsla,
+    ) -> AnyElement {
+        let base = div()
+            .w(relative(width_frac))
+            .h(px(height))
+            .rounded(px(8.))
+            .bg(color);
+        if self.reduce_motion() {
+            return base.into_any_element();
+        }
+        base.with_animation(
+            id,
+            Animation::new(Duration::from_millis(1400))
+                .repeat_synced()
+                .with_easing(pulsating_between(0.45, 0.90))
+                .with_max_fps(24.),
+            |d, alpha| d.opacity(alpha),
+        )
+        .into_any_element()
+    }
+
+    pub fn toggle_mute(&mut self) {
+        let Some(m) = self.music.as_mut() else { return };
+        m.volume(if m.volume == 0. {
+            self.prefs["volume"]
+                .as_f64()
+                .filter(|v| *v > 0.)
+                .unwrap_or(72.)
+        } else {
+            0.
+        });
+    }
+
+    pub fn toggle_favorite_current(&mut self, cx: &mut Cx) {
+        let Some(m) = self.music.as_mut() else { return };
+        if m.radio {
+            return;
+        }
+        if let Some(v) = m.queue.get_mut(m.index) {
+            let star = v["starred"].is_null() || v["starred"] == false;
+            v["starred"] = json!(star);
+            let id = v["id"].clone();
+            for t in Arc::make_mut(&mut self.tracks) {
+                if t["id"] == id {
+                    t["starred"] = json!(star)
+                }
+            }
+            self.post(if star { "star" } else { "unstar" }, json!({"id":id}), cx);
+        }
+    }
+
     fn record(&self, cx: &Cx) -> Div {
         let p = paint(cx);
         let mut disc = row()
@@ -170,9 +445,17 @@ impl Deck {
             ),
         )
     }
+
     fn signin(&self, width: f32, cx: &Cx) -> Div {
         let p = paint(cx);
-        let mut modes = row().w_full().p_1().rounded_lg().bg(p.card).gap_1();
+        let mut modes = row()
+            .w_full()
+            .p_1()
+            .rounded(px(12.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.line)
+            .gap_1();
         for (i, (mode, name)) in [
             (LoginMode::Auto, "Авто"),
             (LoginMode::Groovefold, "Groovefold"),
@@ -193,64 +476,66 @@ impl Deck {
                         s.message.clear()
                     },
                 )
-                .flex_1(),
+                .flex_1()
+                .h(px(32.)),
             )
         }
+        let form = col()
+            .w(px(368.))
+            .gap_3()
+            .when(p.orbit, |c| island(c.p_6(), p, 16.))
+            .child(self.brand(40.).mb_2())
+            .child(semibold("Вход в медиатеку", 20., p.fg))
+            .child(modes)
+            .child(Input::new(&self.server).prefix(icon("globe", 16.)))
+            .child(Input::new(&self.user).prefix(icon("user-round", 16.)))
+            .child(
+                Input::new(&self.password)
+                    .prefix(icon("lock", 16.))
+                    .mask_toggle(),
+            )
+            .child(
+                primary_btn(
+                    cx,
+                    "login",
+                    "arrow-right",
+                    if self.login_pending {
+                        "Подключение…"
+                    } else {
+                        "Войти"
+                    },
+                    Deck::login,
+                )
+                .h(px(40.)),
+            )
+            .when(!self.message.is_empty(), |c| {
+                c.child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.accent)
+                        .child(self.message.clone()),
+                )
+            });
         row()
             .flex_1()
             .justify_center()
-            .gap(px(74.))
+            .gap(px(64.))
+            .px_6()
             .when(width > 920., |r| r.child(self.record(cx)))
-            .child(
-                col()
-                    .w(px(362.))
-                    .gap_3()
-                    .child(self.brand(55.).mb_4())
-                    .child(bold("Вход в медиатеку", 24., p.fg))
-                    .child(modes)
-                    .child(Input::new(&self.server).prefix(icon("globe", 15.)))
-                    .child(Input::new(&self.user).prefix(icon("user-round", 15.)))
-                    .child(
-                        Input::new(&self.password)
-                            .prefix(icon("lock", 15.))
-                            .mask_toggle(),
-                    )
-                    .child(
-                        primary(
-                            btn(
-                                cx,
-                                "login",
-                                "arrow-right",
-                                if self.login_pending {
-                                    "Подключение…"
-                                } else {
-                                    "Войти"
-                                },
-                                false,
-                                Deck::login,
-                            ),
-                            p,
-                        )
-                        .h(px(40.)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(p.accent)
-                            .child(self.message.clone()),
-                    ),
-            )
+            .child(form)
     }
+
     fn sidebar(&self, narrow: bool, cx: &Cx) -> Div {
         let p = paint(cx);
         let orbit = self.layout() == 2;
         let mut nav = col()
             .id("navigation")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .overflow_y_scroll()
             .gap_1()
-            .px_2()
-            .py_3();
+            .p_2();
         for (i, &(glyph, label, path)) in MENU.iter().enumerate() {
             if path == "admin" && self.api.as_ref().unwrap().user["isAdmin"] != true {
                 continue;
@@ -262,48 +547,101 @@ impl Deck {
                 nav = nav.child(div().mx_2().my_2().h(px(1.)).bg(p.line).flex_shrink_0())
             }
             let selected = self.route == path || self.route.starts_with(&format!("{path}?"));
-            let b = btn(
-                cx,
-                ("side", i),
-                glyph,
-                if narrow { "" } else { label },
-                selected,
-                move |s, _, cx| s.go(label, path, cx),
-            )
-            .h(px(36.))
-            .when(narrow, |b| {
-                b.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label).build(w, cx))
-            })
-            .gap_3()
-            .when(!narrow, |b| b.justify_start())
-            .when(!selected, |b| b.text_color(p.fg.opacity(0.84)));
+            let b = row()
+                .id(("side", i))
+                .relative()
+                .w_full()
+                .h(px(36.))
+                .rounded(px(8.))
+                .gap_3()
+                .cursor_pointer()
+                .bg(if selected {
+                    p.raised
+                } else {
+                    transparent_black()
+                })
+                .hover(move |s| s.bg(p.raised))
+                .when(narrow, |b| {
+                    b.justify_center().px_0().tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(label).build(w, cx)
+                    })
+                })
+                .when(!narrow, |b| b.justify_start().px_3())
+                .when(selected, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(8.))
+                            .bottom(px(8.))
+                            .w(px(2.))
+                            .rounded(px(1.))
+                            .bg(p.accent),
+                    )
+                })
+                .child(
+                    div()
+                        .text_color(if selected { p.accent } else { p.dim })
+                        .child(icon(glyph, 16.)),
+                )
+                .when(!narrow, |b| {
+                    b.child(if selected {
+                        medium(label, 14., p.fg)
+                    } else {
+                        text(label, 14., p.fg.opacity(0.84))
+                    })
+                })
+                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation()
+                })
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.go(label, path, cx);
+                    cx.notify()
+                }));
             nav = nav.child(b)
         }
-        col()
-            .flex_shrink_0()
-            .w(px(if narrow { 58. } else { 196. }))
-            .bg(p.nav)
-            .border_r_1()
-            .border_color(p.line)
-            .when(orbit, |s| s.m_3().mr_0().rounded_xl().border_1())
-            .child(nav)
-            .child(
-                btn(
-                    cx,
-                    "profile",
-                    "circle-user-round",
-                    if narrow {
-                        ""
-                    } else {
-                        field(&self.api.as_ref().unwrap().user, "username")
-                    },
-                    false,
-                    |s, w, cx| s.panel("settings", w, cx),
-                )
-                .m_2()
-                .justify_start(),
+
+        let username = field(&self.api.as_ref().unwrap().user, "username").to_owned();
+        let tip_name = if username.is_empty() {
+            "Настройки".to_string()
+        } else {
+            username.clone()
+        };
+        let profile = div().p_2().border_t_1().border_color(p.line).child(
+            btn(
+                cx,
+                "profile",
+                "circle-user-round",
+                if narrow { "" } else { &username },
+                self.drawer == "settings",
+                |s, w, cx| s.toggle_panel("settings", w, cx),
             )
+            .w_full()
+            .h(px(36.))
+            .rounded(px(8.))
+            .gap_3()
+            .when(narrow, |b| {
+                b.justify_center().px_0().tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip_name.clone()).build(w, cx)
+                })
+            })
+            .when(!narrow, |b| b.justify_start().px_3()),
+        );
+
+        let shell = col()
+            .flex_shrink_0()
+            .w(px(if narrow { 56. } else { 224. }))
+            .child(nav)
+            .child(profile);
+        if orbit {
+            island(shell.m_3().mr_0(), p, 16.)
+        } else {
+            shell.bg(p.nav).border_r_1().border_color(p.line)
+        }
     }
+
     pub fn toggle_panel(&mut self, key: &str, w: &mut Window, cx: &mut Cx) {
         if self.drawer == key {
             self.drawer.clear()
@@ -311,38 +649,81 @@ impl Deck {
             self.panel(key, w, cx)
         }
     }
-    fn header(&self, width: f32, cx: &Cx) -> impl IntoElement {
+
+    fn header(&self, width: f32, narrow: bool, cx: &Cx) -> impl IntoElement {
         let p = paint(cx);
         let apple = self.layout() == 0;
         let logged = self.api.is_some();
         let compact = width < if apple { 1060. } else { 860. };
-        let mut bar = row().flex_1().min_w_0().gap_1().pr_2().text_size(px(13.));
-        if !compact && logged {
-            bar = bar.child(self.brand(31.).pl_1().w(px(182.)))
+        let mut bar = row().flex_1().min_w_0().gap_1().pr_3().text_size(px(13.));
+        if !narrow && logged {
+            bar = bar.child(self.brand(28.).w(px(212.)))
+        } else if !compact && logged {
+            bar = bar.child(self.brand(28.).mr_3())
         } else if width >= 600. || !logged {
-            bar = bar.child(self.logo(28.).into_any_element())
+            bar = bar
+                .child(self.logo(28.).into_any_element())
+                .child(div().w_1())
         }
         if logged {
+            let reload_icon = svg()
+                .path("icons/refresh-cw.svg")
+                .size(px(16.))
+                .text_color(if self.busy { p.accent } else { p.dim });
+            let reload_glyph = if self.busy && !self.reduce_motion() {
+                reload_icon
+                    .with_timed_transformation(TimedTransformation::rotation(
+                        Duration::from_millis(850),
+                        Transformation::default(),
+                    ))
+                    .into_any_element()
+            } else {
+                reload_icon.into_any_element()
+            };
             bar = bar
-                .child(btn(cx, "back", "chevron-left", "", false, |s, _, cx| {
-                    s.back(cx)
-                }))
+                .child(
+                    btn(cx, "back", "chevron-left", "", false, |s, _, cx| s.back(cx)).tooltip(
+                        |w, cx| gpui_component::tooltip::Tooltip::new("Назад").build(w, cx),
+                    ),
+                )
                 .when(width >= 600., |b| {
-                    b.child(btn(cx, "reload", "refresh-cw", "", false, |s, _, cx| {
-                        s.refresh(cx)
-                    }))
+                    b.child(
+                        row()
+                            .id("reload")
+                            .justify_center()
+                            .rounded(px(8.))
+                            .size(px(32.))
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.raised))
+                            .active(move |s| s.bg(p.card))
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new("Обновить (Ctrl+R)")
+                                    .build(w, cx)
+                            })
+                            .child(reload_glyph)
+                            .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                                w.prevent_default();
+                                cx.stop_propagation()
+                            })
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.refresh(cx);
+                                cx.notify()
+                            })),
+                    )
                 });
             if apple {
                 bar = bar
                     .child(gap())
                     .child(self.controls(compact, cx))
-                    .child(self.now(width.min(1450.) * 0.26, cx))
+                    .child(self.now(width.min(1440.) * 0.27, true, cx))
                     .child(gap())
             } else {
                 bar = bar
                     .child(gap())
                     .child(
-                        div().w(px((width * 0.3).min(390.))).child(
+                        div().w(px((width * 0.30).clamp(208., 400.))).child(
                             Input::new(&self.search)
                                 .prefix(icon("search", 16.))
                                 .cleanable(true),
@@ -350,310 +731,429 @@ impl Deck {
                     )
                     .child(gap())
             }
-            if !compact && width > 1130. {
-                bar = bar.child(btn(
-                    cx,
-                    "lyrics",
-                    "file-text",
-                    "",
-                    self.drawer == "lyrics",
-                    |s, w, cx| s.toggle_panel("lyrics", w, cx),
-                ))
+            if width > 920. {
+                bar = bar.child(
+                    btn(
+                        cx,
+                        "open-fullscreen",
+                        "monitor",
+                        "",
+                        self.fullscreen,
+                        |s, w, cx| s.toggle_fullscreen(w, cx),
+                    )
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Полноэкранный режим (V)")
+                            .build(w, cx)
+                    }),
+                )
             }
-            bar = bar.child(btn(
-                cx,
-                "queue",
-                "list-music",
-                "",
-                self.drawer == "queue",
-                |s, w, cx| s.toggle_panel("queue", w, cx),
-            ));
+            if !compact && width > 1080. {
+                bar = bar.child(
+                    btn(
+                        cx,
+                        "lyrics",
+                        "file-text",
+                        "",
+                        self.drawer == "lyrics",
+                        |s, w, cx| s.toggle_panel("lyrics", w, cx),
+                    )
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Текст песни (T)").build(w, cx)
+                    }),
+                )
+            }
+            bar = bar.child(
+                btn(
+                    cx,
+                    "queue",
+                    "list-music",
+                    "",
+                    self.drawer == "queue",
+                    |s, w, cx| s.toggle_panel("queue", w, cx),
+                )
+                .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Очередь (Q)").build(w, cx)),
+            );
             if apple && !compact {
                 bar = bar.child(self.volume(cx))
             }
         } else {
             bar = bar.child(gap())
         }
-        bar = bar.child(btn(
-            cx,
-            "settings",
-            "settings-2",
-            "",
-            self.drawer == "settings",
-            |s, w, cx| s.toggle_panel("settings", w, cx),
-        ));
+        bar = bar.child(
+            btn(
+                cx,
+                "settings",
+                "settings-2",
+                "",
+                self.drawer == "settings",
+                |s, w, cx| s.toggle_panel("settings", w, cx),
+            )
+            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Настройки").build(w, cx)),
+        );
         if !cfg!(target_os = "macos") {
+            let danger_bg = hsla(355. / 360., 0.70, 0.50, 0.16);
+            let danger_fg = hsla(355. / 360., 0.72, 0.62, 1.0);
             bar = bar
-                .child(div().w(px(1.)).h(px(15.)).bg(p.line).mx_1())
+                .child(div().w(px(1.)).h(px(16.)).bg(p.line).mx_1())
                 .child(btn(cx, "minimize", "minus", "", false, |_, w, _| {
                     w.minimize_window()
                 }))
                 .child(btn(cx, "zoom", "maximize-2", "", false, |_, w, _| {
                     w.zoom_window()
                 }))
-                .child(btn(cx, "close", "x", "", false, |_, w, _| {
-                    w.remove_window()
-                }));
+                .child(
+                    btn(cx, "close", "x", "", false, |_, w, _| w.remove_window())
+                        .hover(move |s| s.bg(danger_bg).text_color(danger_fg)),
+                );
         }
         TitleBar::new()
             .window_controls(false)
-            .h(px(if apple && logged { 62. } else { 50. }))
+            .h(px(if apple && logged { 64. } else { 52. }))
             .bg(p.nav)
             .border_color(p.line)
             .text_color(p.dim)
             .child(bar)
     }
-    fn controls(&self, compact: bool, cx: &Cx) -> Div {
+
+    pub fn controls(&self, compact: bool, cx: &Cx) -> Div {
         let m = self.music.as_ref().unwrap();
         let p = paint(cx);
+        let play_btn = primary(
+            btn(
+                cx,
+                "play",
+                if m.paused { "play" } else { "pause" },
+                "",
+                false,
+                |s, _, cx| s.toggle(cx),
+            ),
+            p,
+        )
+        .size(px(36.))
+        .px_0()
+        .rounded_full();
+
         row()
             .gap_1()
             .flex_shrink_0()
             .when(!compact, |r| {
-                r.child(btn(cx, "shuffle", "shuffle", "", m.shuffle, |s, _, _| {
-                    let m = s.music.as_mut().unwrap();
-                    m.shuffle = !m.shuffle
-                }))
+                r.child(
+                    btn(cx, "shuffle", "shuffle", "", m.shuffle, |s, _, _| {
+                        let m = s.music.as_mut().unwrap();
+                        m.shuffle = !m.shuffle
+                    })
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Перемешать (S)").build(w, cx)
+                    }),
+                )
             })
             .child(
                 btn(cx, "prev", "skip-back", "", false, |s, _, cx| {
                     s.step(-1, cx)
                 })
-                .text_color(p.fg),
+                .text_color(p.fg)
+                .tooltip(|w, cx| {
+                    gpui_component::tooltip::Tooltip::new("Предыдущий (P)").build(w, cx)
+                }),
             )
-            .child(
-                primary(
-                    btn(
-                        cx,
-                        "play",
-                        if m.paused { "play" } else { "pause" },
-                        "",
-                        false,
-                        |s, _, cx| s.toggle(cx),
-                    ),
-                    p,
-                )
-                .size(px(34.))
-                .rounded_full(),
-            )
+            .child(play_btn)
             .child(
                 btn(cx, "next", "skip-forward", "", false, |s, _, cx| {
                     s.step(1, cx)
                 })
-                .text_color(p.fg),
+                .text_color(p.fg)
+                .tooltip(|w, cx| {
+                    gpui_component::tooltip::Tooltip::new("Следующий (N)").build(w, cx)
+                }),
             )
             .when(!compact, |r| {
-                r.child(btn(
-                    cx,
-                    "loop",
-                    if m.repeat == 2 { "repeat-1" } else { "repeat" },
-                    "",
-                    m.repeat != 0,
-                    |s, _, _| {
-                        let m = s.music.as_mut().unwrap();
-                        m.repeat = (m.repeat + 1) % 3
-                    },
-                ))
+                r.child(
+                    btn(
+                        cx,
+                        "loop",
+                        if m.repeat == 2 { "repeat-1" } else { "repeat" },
+                        "",
+                        m.repeat != 0,
+                        |s, _, _| {
+                            let m = s.music.as_mut().unwrap();
+                            m.repeat = (m.repeat + 1) % 3
+                        },
+                    )
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Повтор (R)").build(w, cx)
+                    }),
+                )
             })
     }
-    fn bar(&self, volume: bool, cx: &Cx) -> impl IntoElement {
+
+    pub fn bar(&self, volume: bool, cx: &Cx) -> impl IntoElement {
         let p = paint(cx);
         let m = self.music.as_ref().unwrap();
         let q = if volume {
-            m.volume / 100.
+            (m.volume / 100.).clamp(0., 1.) as f32
         } else {
-            m.position / m.duration.max(1.)
+            (m.position / m.duration.max(1.)).clamp(0., 1.) as f32
         };
         let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let capture = bounds.clone();
+        let b_down = bounds.clone();
+        let b_move = bounds.clone();
+        let id = if volume { "level" } else { "scrub" };
+        let grp: SharedString = if volume { "vol-grp" } else { "scrub-grp" }.into();
+        let grp_h = grp.clone();
+        let grp_k = grp.clone();
+
+        let apply = move |s: &mut Deck, x: Pixels, b: Bounds<Pixels>, cx: &mut Cx| {
+            let w = f32::from(b.size.width);
+            if w <= 1.0 {
+                return;
+            }
+            let frac = ((f32::from(x - b.origin.x)) / w).clamp(0., 1.) as f64;
+            let m = s.music.as_mut().unwrap();
+            if volume {
+                m.volume(frac * 100.);
+                s.prefs["volume"] = json!(m.volume);
+                s.persist();
+            } else {
+                s.lyrics_manual_at = None;
+                m.seek(frac * m.duration);
+            }
+            cx.notify();
+        };
+
         row()
             .on_children_prepainted(move |r, _, _| {
                 if let Some(b) = r.first() {
                     capture.set(*b)
                 }
             })
-            .id(if volume { "level" } else { "scrub" })
+            .id(id)
+            .group(grp)
             .w_full()
-            .h(px(13.))
+            .h(px(16.))
             .cursor_pointer()
             .child(
                 div()
                     .w_full()
                     .rounded_full()
-                    .bg(p.fg.opacity(0.15))
+                    .bg(p.fg.opacity(0.14))
                     .h(px(4.))
+                    .group_hover(grp_h, |s| s.h(px(6.)))
+                    .relative()
+                    .child(div().h_full().rounded_full().bg(p.accent).w(relative(q)))
                     .child(
                         div()
-                            .h_full()
+                            .absolute()
+                            .top(px(-3.))
+                            .left(relative(q))
+                            .ml(px(-6.))
+                            .size(px(12.))
                             .rounded_full()
-                            .bg(p.accent)
-                            .w(relative(q.clamp(0., 1.) as f32)),
+                            .bg(p.fg)
+                            .border_2()
+                            .border_color(p.accent)
+                            .opacity(0.)
+                            .group_hover(grp_k, |s| s.opacity(1.)),
                     ),
             )
-            .on_mouse_down(MouseButton::Left, |_, w, cx| {
-                w.prevent_default();
-                cx.stop_propagation()
-            })
-            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                let frac = ((e.position().x - bounds.get().origin.x) / bounds.get().size.width)
-                    .clamp(0., 1.) as f64;
-                let m = s.music.as_mut().unwrap();
-                if volume {
-                    m.volume(frac * 100.);
-                    s.prefs["volume"] = json!(m.volume);
-                    s.persist()
-                } else {
-                    m.seek(frac * m.duration)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    apply(s, e.position.x, b_down.get(), cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    apply(s, e.position.x, b_move.get(), cx);
                 }
-                cx.notify()
             }))
     }
-    fn volume(&self, cx: &Cx) -> Div {
+
+    pub fn volume_compact(&self, show_bar: bool, cx: &Cx) -> Div {
         let m = self.music.as_ref().unwrap();
         row()
-            .mr_2()
-            .child(btn(
-                cx,
-                "mute",
-                if m.volume == 0. {
-                    "volume-x"
-                } else {
-                    "volume-2"
-                },
-                "",
-                false,
-                |s, _, _| {
-                    let m = s.music.as_mut().unwrap();
-                    m.volume(if m.volume == 0. {
-                        s.prefs["volume"]
-                            .as_f64()
-                            .filter(|v| *v > 0.)
-                            .unwrap_or(72.)
-                    } else {
-                        0.
-                    })
-                },
-            ))
-            .child(div().w(px(76.)).child(self.bar(true, cx)))
+            .gap_1()
+            .flex_shrink_0()
+            .child(
+                btn(cx, "mute", volume_icon(m.volume), "", false, |s, _, _| {
+                    s.toggle_mute()
+                })
+                .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Звук (M)").build(w, cx)),
+            )
+            .when(show_bar, |r| {
+                r.child(div().w(px(80.)).child(self.bar(true, cx)))
+            })
     }
-    fn now(&self, width: f32, cx: &Cx) -> Div {
+
+    pub fn volume(&self, cx: &Cx) -> Div {
+        self.volume_compact(true, cx)
+    }
+
+    fn now(&self, width: f32, apple_bar: bool, cx: &Cx) -> Div {
         let p = paint(cx);
         let m = self.music.as_ref().unwrap();
         let song = m.current().unwrap_or(&V::Null);
-        let mut info = col().min_w_0().flex_1().child(bold(
-            if song.is_null() {
-                "Выберите трек"
-            } else {
-                name(song)
-            },
-            13.,
-            p.fg,
-        ));
-        info = info.child(text(
-            if m.radio {
-                "Прямой эфир"
-            } else if song.is_null() {
-                "Groovefold"
-            } else {
-                field(song, "artist")
-            },
-            11.,
-            p.dim,
-        ));
+        let fav = !song["starred"].is_null() && song["starred"] != false;
+        let art_n = if apple_bar { 36. } else { 40. };
+
+        let info = col()
+            .min_w_0()
+            .flex_1()
+            .child(medium(
+                if song.is_null() {
+                    "Выберите трек"
+                } else {
+                    name(song)
+                },
+                13.,
+                p.fg,
+            ))
+            .child(text(
+                if m.radio {
+                    "Прямой эфир"
+                } else if song.is_null() {
+                    "Groovefold"
+                } else {
+                    field(song, "artist")
+                },
+                12.,
+                p.dim,
+            ));
+
+        let like_el = if !song.is_null() && !m.radio && width >= 200. {
+            Some(
+                btn(cx, "now-fav", "heart", "", fav, |s, _, cx| {
+                    s.toggle_favorite_current(cx)
+                })
+                .size(px(28.))
+                .px_0()
+                .tooltip(|w, cx| {
+                    gpui_component::tooltip::Tooltip::new("Избранное (F)").build(w, cx)
+                }),
+            )
+        } else {
+            None
+        };
+
+        let art_wrap = self
+            .art(song, art_n, cx)
+            .id("now-art")
+            .cursor_pointer()
+            .tooltip(|w, cx| {
+                gpui_component::tooltip::Tooltip::new("Полноэкранный режим (V)").build(w, cx)
+            })
+            .on_click(cx.listener(|s, _, w, cx| {
+                if s.music.as_ref().and_then(player::Music::current).is_some() {
+                    s.enter_fullscreen(w, cx);
+                }
+            }));
+
         let bar = row()
-            .gap_2()
-            .mx_2()
+            .gap_3()
             .w(px(width))
             .min_w_0()
-            .when(self.layout() == 0, |d| {
-                d.bg(p.card).rounded(px(8.)).px_2().py_1()
-            })
-            .when(width >= 155., |r| r.child(self.art(song, 34., cx)))
-            .child(self.enter(
-                SharedString::from(format!("now-{}", field(song, "id"))),
-                info,
-                (0., 4.),
-            ))
-            .when(m.active && width >= 205., |r| {
-                r.child(text(time(m.position), 11., p.dim))
+            .when(apple_bar, |d| d.px_2().pt_1().pb(px(6.)))
+            .when(width >= 160., |r| r.child(art_wrap))
+            .child(info)
+            .when_some(like_el, |r, el| r.child(el))
+            .when(apple_bar && m.active && width >= 220., |r| {
+                r.child(mono(time(m.position), 12., p.muted, cx))
             });
-        col()
-            .relative()
-            .flex_shrink_0()
-            .child(bar)
-            .when(self.layout() == 0, |r| {
-                r.child(
+
+        if apple_bar {
+            col()
+                .relative()
+                .flex_shrink_0()
+                .mx_2()
+                .bg(p.card)
+                .border_1()
+                .border_color(p.line)
+                .rounded(px(8.))
+                .overflow_hidden()
+                .child(bar)
+                .child(
                     div()
                         .absolute()
-                        .left(px(14.))
-                        .right(px(14.))
-                        .bottom(px(-7.))
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-6.))
                         .child(self.bar(false, cx)),
                 )
-            })
+        } else {
+            col().relative().flex_shrink_0().child(bar)
+        }
     }
-}
-impl Deck {
-    fn enter(&self, id: impl Into<ElementId>, element: Div, offset: (f32, f32)) -> AnyElement {
-        if self.prefs["reduce_motion"] == true {
+
+    /// Subtle opacity-only fade for page and drawer entrances (never animates layout geometry).
+    pub fn enter(&self, id: impl Into<ElementId>, element: Div) -> AnyElement {
+        if self.reduce_motion() {
             return element.into_any_element();
         }
         element
             .with_animation(
                 id,
-                Animation::new(Duration::from_millis(220))
-                    .with_easing(|t| 1. - (1. - t).powi(3))
+                Animation::new(Duration::from_millis(160))
+                    .with_easing(ease_out_quint())
                     .with_max_fps(60.),
-                move |view, progress| {
-                    let remaining = 1. - progress;
-                    view.relative()
-                        .left(px(offset.0 * remaining))
-                        .top(px(offset.1 * remaining))
-                        .opacity(0.35 + progress * 0.65)
-                },
+                |view, progress| view.opacity(progress),
             )
             .into_any_element()
     }
 }
+
 impl Render for Deck {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        if self.fullscreen && self.api.is_some() {
+            return self.render_fullscreen(w, cx).into_any_element();
+        }
+
         let p = paint(cx);
         let width = f32::from(w.viewport_size().width);
-        let narrow = width < 870.
-            || (!self.drawer.is_empty() && width < 1050.)
-            || self.layout() == 2
-            || self.prefs["compact"] == true;
+        let orbit = self.layout() == 2;
         let apple = self.layout() == 0;
+        let narrow = width < 880.
+            || (!self.drawer.is_empty() && width < 1080.)
+            || orbit
+            || self.prefs["compact"] == true;
+
         let mut root = col()
             .size_full()
             .bg(p.base)
             .text_color(p.fg)
             .text_size(px(14.))
             .overflow_hidden()
-            .child(self.header(width, cx));
+            .child(self.header(width, narrow, cx));
+
         let mut body = row().flex_1().min_h_0().items_stretch();
         let drawer = !self.drawer.is_empty();
-        let hide = drawer && (width < 850. || self.drawer == "cover");
+        let hide = drawer && (width < 860. || self.drawer == "cover");
+        let drawer_w = 352.;
+
         if self.api.is_some() {
             if !hide {
-                let nav = if narrow { 58. } else { 196. };
-                let canvas = width
-                    - nav
-                    - if drawer { 340. } else { 0. }
-                    - if self.layout() == 2 { 12. } else { 0. };
+                let nav = if narrow { 56. } else { 224. };
+                let orbit_side_margin = if orbit { 12. } else { 0. };
+                let drawer_space = if drawer {
+                    drawer_w + if orbit { 12. } else { 0. }
+                } else {
+                    0.
+                };
+                let canvas = (width - nav - orbit_side_margin - drawer_space).max(240.);
                 let mut main = col().flex_1().min_w_0();
                 if apple {
                     main = main.child(
                         row()
                             .gap_3()
-                            .px_5()
+                            .px_6()
                             .py_2()
                             .border_b_1()
                             .border_color(p.line)
                             .child(
-                                div().w(px((canvas * 0.6).min(366.))).child(
+                                div().w(px((canvas * 0.56).min(360.))).child(
                                     Input::new(&self.search)
-                                        .prefix(icon("search", 15.))
+                                        .prefix(icon("search", 16.))
                                         .cleanable(true),
                                 ),
                             )
@@ -679,45 +1179,60 @@ impl Render for Deck {
                     )
                 }
                 if !self.message.is_empty() {
-                    main = main.child(
-                        row()
-                            .px_4()
-                            .bg(p.accent.opacity(0.12))
-                            .child(text(self.message.clone(), 13., p.fg).flex_1())
-                            .child(btn(cx, "dismiss", "x", "", false, |s, _, _| {
-                                s.message.clear()
-                            })),
-                    )
+                    let toast = row()
+                        .mx_4()
+                        .mt_2()
+                        .px_3()
+                        .py_2()
+                        .gap_2()
+                        .rounded(px(8.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.line)
+                        .child(div().size(px(6.)).rounded_full().bg(p.accent))
+                        .child(text(self.message.clone(), 13., p.fg).flex_1())
+                        .child(btn(cx, "dismiss", "x", "", false, |s, _, _| {
+                            s.message.clear()
+                        }));
+                    main = main.child(self.enter(("toast", self.toast_seq as usize), toast));
                 }
                 body = body
                     .child(self.sidebar(narrow, cx))
                     .child(main.child(self.enter(
                         ("library", self.revision as usize),
                         self.content(canvas, cx),
-                        (0., 8.),
                     )));
             }
         } else if !hide {
             body = body.child(self.enter(
                 "signin",
-                self.signin(width - if drawer { 340. } else { 0. }, cx),
-                (0., 10.),
+                self.signin(width - if drawer { drawer_w } else { 0. }, cx),
             ));
         }
+
         if self.drawer == "cover" {
-            let n = (f32::from(w.viewport_size().height) - 190.)
+            let n = (f32::from(w.viewport_size().height) - 192.)
                 .min(width - 64.)
-                .max(120.);
+                .max(128.);
             body = row().flex_1().justify_center().child(
                 self.enter(
                     "cover-preview",
                     col()
                         .items_center()
-                        .gap_3()
+                        .gap_4()
                         .child(
                             self.art(&self.detail, n, cx)
                                 .id("full-cover")
                                 .cursor_pointer()
+                                .when(!p.dark, |d| {
+                                    d.shadow(vec![BoxShadow {
+                                        color: black().opacity(0.12),
+                                        offset: point(px(0.), px(12.)),
+                                        blur_radius: px(32.),
+                                        spread_radius: px(0.),
+                                        inset: false,
+                                    }])
+                                })
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.drawer.clear();
                                     cx.notify()
@@ -731,56 +1246,116 @@ impl Render for Deck {
                             false,
                             |s, _, _| s.drawer.clear(),
                         )),
-                    (0., 8.),
                 ),
             );
         } else if drawer {
-            body = body.child(
-                self.enter(
-                    SharedString::from(format!("panel-{}", self.drawer)),
-                    self.draw_panel(w, cx)
-                        .w(px(if hide { width } else { 340. })),
-                    (12., 0.),
-                ),
-            );
+            let panel_el = self
+                .draw_panel(hide, w, cx)
+                .w(px(if hide { width } else { drawer_w }));
+            body = body.child(self.enter(
+                SharedString::from(format!("panel-{}", self.drawer)),
+                panel_el,
+            ));
         }
+
         root = root.child(body);
+
         if self.api.is_some() && !apple {
-            let orbit = self.layout() == 2;
-            root = root.child(
-                row()
-                    .px_4()
-                    .py_2()
-                    .bg(p.nav)
-                    .border_color(p.line)
-                    .border_t_1()
-                    .when(orbit, |r| r.mx_3().mb_3().border_1().rounded_xl())
-                    .child(self.now((width * 0.22).min(300.), cx))
-                    .child(gap())
-                    .child(
-                        col()
-                            .w(px((width * 0.38).min(540.)))
-                            .items_center()
-                            .child(self.controls(width < 760., cx))
-                            .child(self.bar(false, cx)),
-                    )
-                    .child(gap())
-                    .child(self.volume(cx)),
-            )
+            let m = self.music.as_ref().unwrap();
+            let song = m.current().unwrap_or(&V::Null);
+            let badge = format_badge(song, m.radio);
+            let side_w = (width * 0.24).clamp(144., 296.);
+
+            let dock = row()
+                .px_4()
+                .py_3()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .child(self.now(side_w, false, cx))
+                .child(
+                    col()
+                        .flex_1()
+                        .max_w(px(560.))
+                        .items_center()
+                        .gap_1()
+                        .child(self.controls(width < 760., cx))
+                        .child(
+                            row()
+                                .w_full()
+                                .gap_2()
+                                .items_center()
+                                .child(row().w(px(40.)).justify_end().child(mono(
+                                    time(m.position),
+                                    12.,
+                                    p.muted,
+                                    cx,
+                                )))
+                                .child(div().flex_1().child(self.bar(false, cx)))
+                                .child(row().w(px(40.)).justify_start().child(mono(
+                                    time(m.duration),
+                                    12.,
+                                    p.muted,
+                                    cx,
+                                ))),
+                        ),
+                )
+                .child(
+                    row()
+                        .w(px(side_w))
+                        .justify_end()
+                        .gap_2()
+                        .items_center()
+                        .when(!badge.is_empty() && width >= 980., |r| {
+                            r.child(mono(badge, 12., p.muted, cx))
+                        })
+                        .child(self.volume_compact(width >= 680., cx))
+                        .child(
+                            btn(
+                                cx,
+                                "dock-fullscreen",
+                                "maximize-2",
+                                "",
+                                false,
+                                |s, w, cx| s.enter_fullscreen(w, cx),
+                            )
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new("Полноэкранный режим (V)")
+                                    .build(w, cx)
+                            }),
+                        ),
+                );
+
+            let dock = if orbit {
+                island(dock.mx_3().mb_3(), p, 16.)
+            } else {
+                dock.bg(p.nav).border_t_1().border_color(p.line)
+            };
+            root = root.child(dock);
         }
-        root
+
+        root.into_any_element()
     }
 }
+
 impl Deck {
     pub fn shortcut(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Cx) {
         let ctrl = k.modifiers.control || k.modifiers.platform;
         if k.key == "escape" {
+            if self.fullscreen {
+                self.exit_fullscreen(w, cx);
+                cx.stop_propagation();
+                return;
+            }
             self.drawer.clear();
             self.form.clear();
             w.blur(cx);
         } else if self.api.is_none() || k.modifiers.alt {
             return;
+        } else if k.key == "f11" {
+            self.toggle_fullscreen(w, cx);
         } else if ctrl && k.key == "f" {
+            self.exit_fullscreen(w, cx);
             self.drawer.clear();
             self.search.read(cx).focus_handle(cx).focus(w, cx);
         } else if self.search.read(cx).focus_handle(cx).is_focused(w) || self.drawer == "editor" {
@@ -802,6 +1377,7 @@ impl Deck {
                     } else {
                         d
                     };
+                    self.lyrics_manual_at = None;
                     m.seek((m.position + offset).min(m.duration))
                 }
                 "up" | "down" => {
@@ -809,37 +1385,36 @@ impl Deck {
                     self.prefs["volume"] = json!(m.volume);
                     self.persist()
                 }
-                "m" => m.volume(if m.volume == 0. {
-                    self.prefs["volume"]
-                        .as_f64()
-                        .filter(|v| *v > 0.)
-                        .unwrap_or(72.)
-                } else {
-                    0.
-                }),
+                "m" => self.toggle_mute(),
                 "s" => m.shuffle = !m.shuffle,
                 "r" => m.repeat = (m.repeat + 1) % 3,
-                "q" => self.toggle_panel("queue", w, cx),
-                "t" => self.toggle_panel("lyrics", w, cx),
-                "?" | "/" if k.modifiers.shift || k.key == "?" => self.toggle_panel("keys", w, cx),
+                "v" => self.toggle_fullscreen(w, cx),
+                "q" => {
+                    if self.fullscreen {
+                        self.fullscreen_queue = !self.fullscreen_queue;
+                    } else {
+                        self.toggle_panel("queue", w, cx);
+                    }
+                }
+                "t" => {
+                    if self.fullscreen {
+                        self.fullscreen_queue = false;
+                    } else {
+                        self.toggle_panel("lyrics", w, cx);
+                    }
+                }
+                "?" | "/" if k.modifiers.shift || k.key == "?" => {
+                    self.exit_fullscreen(w, cx);
+                    self.toggle_panel("keys", w, cx);
+                }
                 "/" => {
+                    self.exit_fullscreen(w, cx);
                     self.drawer.clear();
                     self.search.read(cx).focus_handle(cx).focus(w, cx)
                 }
-                "f" if !m.radio => {
-                    if let Some(v) = m.queue.get_mut(m.index) {
-                        let star = v["starred"].is_null() || v["starred"] == false;
-                        v["starred"] = json!(star);
-                        let id = v["id"].clone();
-                        for t in Arc::make_mut(&mut self.tracks) {
-                            if t["id"] == id {
-                                t["starred"] = json!(star)
-                            }
-                        }
-                        self.post(if star { "star" } else { "unstar" }, json!({"id":id}), cx)
-                    }
-                }
+                "f" => self.toggle_favorite_current(cx),
                 key if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
+                    self.lyrics_manual_at = None;
                     m.seek(m.duration * (key.as_bytes()[0] - b'0') as f64 / 10.)
                 }
                 _ => return,

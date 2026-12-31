@@ -53,7 +53,9 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
     }
     if path == "getGenres" {
         let mut v = api.request("getGenres", None)?;
-        if let Ok(V::Array(all)) = api.native("GET", "genre?_end=10000", None) {
+        if api.has_native()
+            && let Ok(V::Array(all)) = api.native("GET", "genre?_end=10000", None)
+        {
             let ids: HashMap<_, _> = all.iter().map(|g| (name(g), &g["id"])).collect();
             for g in v["genres"]["genre"].as_array_mut().into_iter().flatten() {
                 if let Some(id) = ids.get(name(g)) {
@@ -64,10 +66,65 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         return Ok(v);
     }
     if let Some(key) = path.strip_prefix("nd/") {
+        if !api.has_native() {
+            return match key {
+                "radio" => {
+                    let v = api.request("getInternetRadioStations", None)?;
+                    Ok(json!(songs(
+                        &v["internetRadioStations"]["internetRadioStation"]
+                    )))
+                }
+                "share" => {
+                    let v = api.request("getShares", None)?;
+                    Ok(json!(songs(&v["shares"]["share"])))
+                }
+                _ => Err("Эта функция недоступна в режиме Subsonic".into()),
+            };
+        }
         return api.native("GET", key, None);
     }
     if let Some(folder) = path.strip_prefix("folders") {
         let prefix = folder.trim_start_matches('/');
+        if !api.has_native() {
+            let mut dirs = Vec::new();
+            let mut tracks = Vec::new();
+            if prefix.is_empty() {
+                let v = api.request("getIndexes", None)?;
+                for idx in songs(&v["indexes"]["index"]) {
+                    for item in songs(&idx["artist"]) {
+                        dirs.push(json!({
+                            "name": name(&item),
+                            "route": format!("folders/dir/{}", encode(field(&item, "id")))
+                        }));
+                    }
+                }
+                for item in songs(&v["indexes"]["child"]) {
+                    if item["isDir"] == true {
+                        dirs.push(json!({
+                            "name": name(&item),
+                            "route": format!("folders/dir/{}", encode(field(&item, "id")))
+                        }));
+                    } else {
+                        tracks.push(item);
+                    }
+                }
+            } else if let Some(id) = prefix.strip_prefix("dir/") {
+                let v = api.request(&format!("getMusicDirectory?id={id}"), None)?;
+                for item in songs(&v["directory"]["child"]) {
+                    if item["isDir"] == true {
+                        dirs.push(json!({
+                            "name": name(&item),
+                            "route": format!("folders/dir/{}", encode(field(&item, "id")))
+                        }));
+                    } else {
+                        tracks.push(item);
+                    }
+                }
+            } else {
+                return Err("Некорректный путь папки".into());
+            }
+            return Ok(json!({"folders": dirs, "album": {"song": tracks}}));
+        }
         let mut dirs = std::collections::BTreeSet::new();
         let mut tracks = vec![];
         let mut previous = None;
@@ -109,6 +166,7 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         let mut sort = if kind != "songs" { "name" } else { "title" };
         let mut desc = false;
         let mut query = String::new();
+        let mut genre: Option<&str> = None;
         let mut page = 0usize;
         if let Some((_, q)) = path.split_once('?') {
             for kv in q.split('&') {
@@ -116,12 +174,104 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
                     match k {
                         "page" => page = v.parse().unwrap_or_default(),
                         "sort" => sort = v,
-                        "genre" => query.push_str(&format!("&genre_id={v}")),
+                        "genre" => {
+                            genre = Some(v);
+                            query.push_str(&format!("&genre_id={v}"));
+                        }
                         "order" => desc = v == "desc",
                         _ => (),
                     }
                 }
             }
+        }
+        if !api.has_native() {
+            let n = if is_album { 36 } else { 60 };
+            if is_album {
+                let v = if let Some(g) = genre {
+                    api.request(
+                        &format!(
+                            "getAlbumList2?type=byGenre&genre={g}&size={n}&offset={}",
+                            n * page
+                        ),
+                        None,
+                    )?
+                } else {
+                    let sub_type = match sort {
+                        "recently_added" => "newest",
+                        "play_date" => "recent",
+                        "play_count" => "frequent",
+                        "rating" => "highest",
+                        "random" => "random",
+                        "starred" => "starred",
+                        _ => "alphabeticalByName",
+                    };
+                    api.request(
+                        &format!("getAlbumList2?type={sub_type}&size={n}&offset={}", n * page),
+                        None,
+                    )?
+                };
+                let mut rows = songs(&v["albumList2"]["album"]);
+                for a in &mut rows {
+                    album(a)
+                }
+                let more = rows.len() == n;
+                return Ok(json!({"page": page, "more": more, "albumList2": {"album": rows}}));
+            }
+            if kind == "songs" {
+                let (rows, more) = if let Some(g) = genre {
+                    let v = api.request(
+                        &format!("getSongsByGenre?genre={g}&count={n}&offset={}", n * page),
+                        None,
+                    )?;
+                    let rows = songs(&v["songsByGenre"]["song"]);
+                    let more = rows.len() == n;
+                    (rows, more)
+                } else if sort == "starred" {
+                    let v = api.request("getStarred2", None)?;
+                    (songs(&v["starred2"]["song"]), false)
+                } else if sort == "random" {
+                    let v = api.request(&format!("getRandomSongs?size={n}"), None)?;
+                    (songs(&v["randomSongs"]["song"]), false)
+                } else {
+                    let v = api.request(
+                        &format!(
+                            "search3?query=&artistCount=0&albumCount=0&songCount={n}&songOffset={}",
+                            n * page
+                        ),
+                        None,
+                    )?;
+                    let rows = songs(&v["searchResult3"]["song"]);
+                    let more = rows.len() == n;
+                    (rows, more)
+                };
+                return Ok(json!({"page": page, "more": more, "album": {"song": rows}}));
+            }
+            let mut rows = if sort == "starred" {
+                let v = api.request("getStarred2", None)?;
+                songs(&v["starred2"]["artist"])
+            } else {
+                let v = api.request("getArtists", None)?;
+                let mut rows = Vec::new();
+                for idx in songs(&v["artists"]["index"]) {
+                    rows.extend(songs(&idx["artist"]));
+                }
+                if sort == "rating" {
+                    rows.sort_by(|a, b| {
+                        let ra = a["userRating"].as_u64().unwrap_or(0);
+                        let rb = b["userRating"].as_u64().unwrap_or(0);
+                        if desc { rb.cmp(&ra) } else { ra.cmp(&rb) }
+                    });
+                } else if desc && sort == "name" {
+                    rows.sort_by(|a, b| name(b).to_lowercase().cmp(&name(a).to_lowercase()));
+                }
+                rows
+            };
+            for a in &mut rows {
+                if a["coverArt"].is_null() {
+                    a["coverArt"] = json!(format!("ar-{}", field(a, "id")))
+                }
+            }
+            return Ok(json!({"page": 0, "more": false, "artists": {"index": [{"artist": rows}]}}));
         }
         if sort == "starred" {
             query.push_str("&starred=true");
@@ -167,6 +317,9 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         return Ok(res);
     }
     if let Some(id) = path.strip_prefix("getPlaylist?id=") {
+        if !api.has_native() {
+            return api.request(path, None);
+        }
         let mut pl = api.native("GET", &format!("playlist/{id}"), None)?;
         pl["entry"] = api.native("GET", &format!("playlist/{id}/tracks?_end=1000"), None)?;
         return Ok(json!({"playlist":pl}));
@@ -176,12 +329,27 @@ fn feed(api: &Api, path: &str) -> Result<V, String> {
         if let Ok(info) = api.request(&format!("getArtistInfo2?id={id}&count=8"), None) {
             value["info"] = info["artistInfo2"].clone()
         }
-        if let Ok(top) = api.native(
-            "GET",
-            &format!("song?artist_id={id}&_sort=album&_order=ASC&_end=500"),
-            None,
-        ) {
-            value["album"] = json!({"song":top})
+        if api.has_native() {
+            if let Ok(top) = api.native(
+                "GET",
+                &format!("song?artist_id={id}&_sort=album&_order=ASC&_end=500"),
+                None,
+            ) {
+                value["album"] = json!({"song":top})
+            }
+        } else {
+            let artist_name = field(&value["artist"], "name");
+            if !artist_name.is_empty()
+                && let Ok(top) = api.request(
+                    &format!("getTopSongs?artist={}&count=50", encode(artist_name)),
+                    None,
+                )
+            {
+                let list = songs(&top["topSongs"]["song"]);
+                if !list.is_empty() {
+                    value["album"] = json!({"song": list})
+                }
+            }
         }
     }
     if let Some(id) = path.strip_prefix("getAlbum?id=")
@@ -351,7 +519,20 @@ impl Deck {
         let session = self.session;
         work(
             cx,
-            move || api.native("GET", "queue", None),
+            move || {
+                if api.has_native() {
+                    api.native("GET", "queue", None)
+                } else {
+                    let v = api.request("getPlayQueue", None)?;
+                    let items = songs(&v["playQueue"]["entry"]);
+                    let current_id = field(&v["playQueue"], "current");
+                    let current = items
+                        .iter()
+                        .position(|t| !current_id.is_empty() && field(t, "id") == current_id)
+                        .unwrap_or(0);
+                    Ok(json!({"items": items, "current": current}))
+                }
+            },
             move |s, r, cx| {
                 if s.session == session
                     && let (Some(m), Ok(v)) = (&mut s.music, r)
@@ -414,6 +595,7 @@ impl Deck {
                             && let Some(old) = s.order.pop_front()
                         {
                             s.covers.remove(&old);
+                            s.cover_tints.remove(&old);
                         }
                         s.order.push_back(id.clone());
                         s.covers
@@ -425,24 +607,32 @@ impl Deck {
         }
     }
     pub fn art(&self, v: &V, n: f32, cx: &Cx) -> Div {
+        self.art_styled(v, n, false, cx)
+    }
+    pub fn art_styled(&self, v: &V, n: f32, round: bool, cx: &Cx) -> Div {
         let p = paint(cx);
+        let radius = if n >= 120. { 12. } else { 8. };
         let base = row()
             .size(px(n))
             .flex_shrink_0()
-            .rounded(px((n * 0.085).clamp(5., 16.)))
+            .when(round, |d| d.rounded_full())
+            .when(!round, |d| d.rounded(px(radius)))
             .overflow_hidden()
             .justify_center()
-            .bg(p.card);
+            .bg(p.card)
+            .border_1()
+            .border_color(p.line);
         if let Some(image) = self.covers.get(field(v, "coverArt")) {
             base.child(
                 img(image.clone())
                     .size_full()
-                    .rounded(px((n * 0.085).clamp(5., 16.)))
+                    .when(round, |d| d.rounded_full())
+                    .when(!round, |d| d.rounded(px(radius)))
                     .object_fit(ObjectFit::Cover),
             )
         } else {
-            base.text_color(p.dim.opacity(0.52))
-                .child(icon("disc-3", n * 0.48))
+            let icon_n = if n >= 120. { 32. } else { 16. };
+            base.text_color(p.muted).child(icon("disc-3", icon_n))
         }
     }
     pub fn play_list(&mut self, tracks: &[V], i: usize, cx: &mut Cx) {
@@ -461,7 +651,7 @@ impl Deck {
         };
         p.queue.splice(at..at, tracks.iter().cloned());
         p.change();
-        self.message = "Добавлено в очередь".into()
+        self.notify_message("Добавлено в очередь")
     }
     pub fn album_action(&mut self, v: &V, action: &str, cx: &mut Cx) {
         let id = encode(field(v, "id"));
@@ -491,14 +681,14 @@ impl Deck {
     }
     fn hero(&self, v: &V, width: f32, cx: &Cx) -> Div {
         let p = paint(cx);
-        let n = if width > 750. { 188. } else { 126. };
+        let n: f32 = if width > 750. { 184. } else { 128. };
         let v = Arc::new(v.clone());
         let a = v.clone();
         let b = v.clone();
         let c = v.clone();
         let year = v["year"]
             .as_u64()
-            .map(|t| format!("   ·   {t}"))
+            .map(|t| format!(" · {t}"))
             .unwrap_or_default();
         let artist = field(&v, "artist");
         let open = move |s: &mut Deck, _: &mut Window, cx: &mut Cx| {
@@ -508,28 +698,21 @@ impl Deck {
                 cx,
             )
         };
-        let mut actions = row().gap_2().mt_3().child(
-            primary(
-                btn(
-                    cx,
-                    "hero-play",
-                    "play",
-                    "Слушать",
-                    false,
-                    move |s, _, cx| s.album_action(&b, "play", cx),
-                ),
-                p,
-            )
-            .px_5()
-            .rounded_full()
-            .h(px(36.)),
-        );
+        let mut actions = row().gap_2().mt_3().child(primary_btn(
+            cx,
+            "hero-play",
+            "play",
+            "Слушать",
+            move |s, _, cx| s.album_action(&b, "play", cx),
+        ));
         if width > 530. {
             actions = actions.child(
-                btn(cx, "hero-open", "disc-3", "Альбом", false, open.clone())
-                    .bg(p.fg.opacity(0.07))
+                btn(cx, "hero-open", "", "Альбом", false, open.clone())
+                    .bg(p.raised)
+                    .border_1()
+                    .border_color(p.line)
                     .text_color(p.fg)
-                    .rounded_full()
+                    .px_4()
                     .h(px(36.)),
             )
         }
@@ -537,68 +720,55 @@ impl Deck {
             btn(cx, "hero-queue", "list-plus", "", false, move |s, _, cx| {
                 s.album_action(&c, "queue", cx)
             })
-            .rounded_full()
             .size(px(36.))
-            .bg(p.fg.opacity(0.07)),
+            .px_0()
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line)
+            .tooltip(|w, cx| {
+                gpui_component::tooltip::Tooltip::new("Добавить в очередь").build(w, cx)
+            }),
         );
         let left = row()
             .relative()
             .flex_shrink_0()
             .id("cover-of-day")
             .cursor_pointer()
-            .shadow_lg()
+            .rounded(px(12.))
+            .when(!p.dark, |d| {
+                d.shadow(vec![BoxShadow {
+                    color: black().opacity(0.08),
+                    offset: point(px(0.), px(6.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
             .child(self.art(&v, n, cx))
             .on_click(cx.listener(move |s, _, w, cx| open(s, w, cx)));
         let info = col()
             .min_w_0()
             .flex_1()
             .gap_1()
-            .child(
-                row()
-                    .gap_2()
-                    .text_color(p.accent)
-                    .child(icon("audio-lines", 16.))
-                    .child(bold("АЛЬБОМ ДНЯ", 11., p.accent)),
-            )
-            .child(bold(
+            .child(text("Альбом дня", 12., p.dim))
+            .child(semibold(
                 name(&v).to_owned(),
-                if width > 720. { 36. } else { 24. },
+                if width > 720. { 32. } else { 24. },
                 p.fg,
             ))
-            .child(text(format!("{artist}{year}"), 16., p.dim))
+            .child(text(format!("{artist}{year}"), 14., p.dim))
             .child(actions);
         let base = row()
             .relative()
             .w_full()
-            .gap(px(if width > 700. { 30. } else { 16. }))
-            .p(px(if width > 600. { 24. } else { 14. }))
-            .rounded(px(18.))
+            .gap(px(if width > 700. { 24. } else { 16. }))
+            .p(px(if width > 600. { 24. } else { 16. }))
+            .rounded(px(16.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.line)
             .overflow_hidden()
-            .flex_shrink_0()
-            .bg(linear_gradient(
-                110.,
-                linear_color_stop(
-                    p.accent
-                        .opacity(if self.layout() == 1 { 0.25 } else { 0.145 }),
-                    0.,
-                ),
-                linear_color_stop(p.card.opacity(0.38), 1.),
-            ));
-        let mut base = base;
-        if width > 710. {
-            for i in 0..15 {
-                base = base.child(
-                    div()
-                        .absolute()
-                        .right(px(-165. + i as f32 * 7.))
-                        .top(px(-115. + i as f32 * 7.))
-                        .size(px(470. - i as f32 * 14.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(p.accent.opacity(0.105)),
-                )
-            }
-        }
+            .flex_shrink_0();
         if self.layout() == 2 {
             base.child(info).child(left)
         } else {
@@ -616,85 +786,168 @@ impl Deck {
     ) -> Div {
         let p = paint(cx);
         let list = self.prefs["list"] == true && !limit;
+        let gap_px = 16.0f32;
         let columns = if list {
             1
         } else {
-            ((width + 18.) / 166.).floor().clamp(2., 9.) as usize
+            ((width + gap_px) / 168.).floor().clamp(2., 9.) as usize
         };
         let n = if list {
             48.
         } else {
-            ((width - (columns - 1) as f32 * 18.) / columns as f32).floor()
+            ((width - (columns - 1) as f32 * gap_px) / columns as f32).floor()
         };
-        let mut out = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(18.))
-            .w_full()
-            .flex_shrink_0();
+        let row_gap = if columns > 1 {
+            ((width - columns as f32 * n) / (columns - 1) as f32).max(gap_px)
+        } else {
+            gap_px
+        };
         let start = if limit {
             0
         } else {
             *self.offsets.get(kind).unwrap_or(&0)
         };
-        for (i, v) in items
+        let slice: Vec<&V> = items
             .iter()
             .skip(start)
             .take(if limit { columns } else { 48 })
-            .enumerate()
-        {
-            let id = encode(field(v, "id"));
-            let title = name(v).to_owned();
-            let path = match kind {
-                "Артисты" | "Похожие" => format!("getArtist?id={id}"),
-                "Жанры" if !id.is_empty() => format!("songs?genre={id}"),
-                "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(&title)),
-                "Плейлисты" => format!("getPlaylist?id={id}"),
-                _ => format!("getAlbum?id={id}"),
-            };
-            let mut tile = div()
+            .collect();
+
+        let mut out = col()
+            .gap(px(if list { 4. } else { 20. }))
+            .w_full()
+            .flex_shrink_0();
+        let can_quick_play = kind == "Альбомы";
+
+        for (r_idx, chunk) in slice.chunks(columns).enumerate() {
+            let full_row = !list && chunk.len() == columns && columns > 1;
+            let mut line_row = div()
                 .flex()
-                .id(SharedString::from(format!("{key}-{kind}-{i}")))
-                .min_w_0()
-                .flex_shrink_0()
-                .rounded_lg()
-                .cursor_pointer()
-                .gap_2()
-                .when(list, |d| d.flex_row().items_center().w_full())
-                .when(!list, |d| d.flex_col().w(px(n)))
-                .hover(move |d| d.text_color(p.accent).opacity(0.82));
-            if kind == "Жанры" {
-                tile = tile.bg(p.card).p_3().child(
-                    row()
-                        .gap_2()
-                        .text_color(p.accent)
-                        .child(icon("tag", 17.))
-                        .child(text(format!("{} треков", v["songCount"]), 12., p.dim)),
-                )
-            } else {
-                tile = tile.child(
-                    self.art(v, n, cx)
-                        .when(kind == "Артисты" || kind == "Похожие", |a| {
-                            a.rounded_full()
-                        }),
-                )
+                .when(list, |d| d.flex_col().gap_1())
+                .when(!list, |d| {
+                    let d = d.flex_row().items_start();
+                    if full_row {
+                        d.justify_between()
+                    } else {
+                        d.gap(px(row_gap))
+                    }
+                })
+                .w_full()
+                .flex_shrink_0();
+
+            for (c_idx, v) in chunk.iter().enumerate() {
+                let i = r_idx * columns + c_idx;
+                let id = encode(field(v, "id"));
+                let title = name(v).to_owned();
+                let path = match kind {
+                    "Артисты" | "Похожие" => format!("getArtist?id={id}"),
+                    "Жанры" if !id.is_empty() => format!("songs?genre={id}"),
+                    "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(&title)),
+                    "Плейлисты" => format!("getPlaylist?id={id}"),
+                    _ => format!("getAlbum?id={id}"),
+                };
+                let grp: SharedString = format!("card-{key}-{kind}-{i}").into();
+                let grp_play = grp.clone();
+                let mut tile = div()
+                    .flex()
+                    .id(SharedString::from(format!("{key}-{kind}-{i}")))
+                    .group(grp)
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .gap_2()
+                    .when(list, |d| d.flex_row().items_center().w_full().p_2())
+                    .when(!list, |d| d.flex_col().w(px(n)))
+                    .hover(move |d| if list { d.bg(p.card) } else { d });
+
+                if kind == "Жанры" {
+                    let cnt = v["songCount"].as_u64().unwrap_or(0);
+                    tile = tile.bg(p.card).border_1().border_color(p.line).p_3().child(
+                        row()
+                            .gap_2()
+                            .text_color(p.dim)
+                            .child(icon("tag", 16.))
+                            .child(mono(
+                                plural_ru(cnt, "трек", "трека", "треков"),
+                                12.,
+                                p.muted,
+                                cx,
+                            )),
+                    )
+                } else {
+                    let is_round = kind == "Артисты" || kind == "Похожие";
+                    let mut art_box = div()
+                        .relative()
+                        .size(px(n))
+                        .flex_shrink_0()
+                        .child(self.art_styled(v, n, is_round, cx));
+                    if can_quick_play && !list && n >= 112. {
+                        let album_v = (*v).clone();
+                        art_box = art_box.child(
+                            row()
+                                .id(SharedString::from(format!("qplay-{key}-{i}")))
+                                .absolute()
+                                .right_2()
+                                .bottom_2()
+                                .size(px(36.))
+                                .justify_center()
+                                .rounded_full()
+                                .bg(p.accent)
+                                .text_color(p.on)
+                                .opacity(0.)
+                                .group_hover(grp_play, |s| s.opacity(1.))
+                                .shadow(vec![BoxShadow {
+                                    color: black().opacity(0.24),
+                                    offset: point(px(0.), px(2.)),
+                                    blur_radius: px(8.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                                .child(icon("play", 16.))
+                                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                                    w.prevent_default();
+                                    cx.stop_propagation()
+                                })
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    s.album_action(&album_v, "play", cx);
+                                })),
+                        );
+                    }
+                    tile = tile.child(art_box);
+                }
+
+                let caption = match kind {
+                    "Плейлисты" => plural_ru(
+                        v["songCount"].as_u64().unwrap_or(0),
+                        "трек",
+                        "трека",
+                        "треков",
+                    ),
+                    "Артисты" => plural_ru(
+                        v["albumCount"].as_u64().unwrap_or(0),
+                        "альбом",
+                        "альбома",
+                        "альбомов",
+                    ),
+                    _ => field(v, "artist").into(),
+                };
+                let tile = tile
+                    .child(
+                        col()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(medium(title.clone(), 14., p.fg))
+                            .when(!caption.is_empty(), |d| d.child(text(caption, 12., p.dim))),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| s.go(&title, &path, cx)));
+
+                line_row = line_row.child(tile);
             }
-            let caption = match kind {
-                "Плейлисты" => format!("{} треков", v["songCount"]),
-                "Артисты" => format!("{} альбомов", v["albumCount"]),
-                _ => field(v, "artist").into(),
-            };
-            let tile = tile
-                .child(
-                    col()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(bold(title.clone(), 14., p.fg))
-                        .when(!caption.is_empty(), |d| d.child(text(caption, 13., p.dim))),
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.go(&title, &path, cx)));
-            out = out.child(tile)
+            out = out.child(line_row);
         }
+
         if !limit && items.len() > 48 {
             let mut controls = row().w_full().gap_2();
             for (prev, glyph, label) in [
@@ -729,8 +982,9 @@ impl Deck {
     }
     fn track_rows(&self, tracks: Arc<Vec<V>>, width: f32, cx: &Cx) -> Div {
         let p = paint(cx);
-        let mut out = col().w_full().flex_shrink_0();
+        let mut out = col().w_full().gap(px(2.)).flex_shrink_0();
         let mut disc = 0;
+        let is_playing_now = self.music.as_ref().is_some_and(|m| m.active && !m.paused);
         for (i, t) in tracks
             .iter()
             .enumerate()
@@ -740,7 +994,7 @@ impl Deck {
             if self.route.starts_with("getAlbum?") && d != disc {
                 disc = d;
                 if d > 1 {
-                    out = out.child(bold(format!("Диск {d}"), 16., p.dim).py_3())
+                    out = out.child(medium(format!("Диск {d}"), 14., p.dim).py_3())
                 }
             }
             let tr = tracks.clone();
@@ -750,27 +1004,37 @@ impl Deck {
                 .and_then(|m| m.current())
                 .is_some_and(|v| v["id"] == t["id"]);
             let artist = if let Some(user) = t["username"].as_str() {
-                format!("{}   ·   {user}", field(t, "artist"))
+                format!("{} · {user}", field(t, "artist"))
             } else {
                 field(t, "artist").into()
             };
+            let lead = row()
+                .w(px(28.))
+                .justify_end()
+                .flex_shrink_0()
+                .child(if active {
+                    equalizer(("tr-eq", i), is_playing_now, p.accent, self.reduce_motion())
+                        .into_any_element()
+                } else {
+                    mono(format!("{}", i + 1), 12., p.muted, cx).into_any_element()
+                });
             let mut r = row()
                 .id(("track", i))
                 .w_full()
                 .py_2()
-                .px_2()
+                .px_3()
                 .gap_3()
                 .cursor_pointer()
-                .rounded_lg()
-                .when(active, |r| r.bg(p.accent.opacity(0.08)))
-                .hover(move |r| r.bg(p.card.opacity(0.8)))
-                .child(text(format!("{:02}", i + 1), 12., p.dim).w(px(25.)))
-                .child(self.art(t, 38., cx))
+                .rounded(px(8.))
+                .when(active, |r| r.bg(p.raised).border_1().border_color(p.line))
+                .hover(move |r| r.bg(p.card))
+                .child(lead)
+                .child(self.art(t, 40., cx))
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
-                        .child(bold(
+                        .child(medium(
                             name(t).to_owned(),
                             14.,
                             if active { p.accent } else { p.fg },
@@ -828,9 +1092,12 @@ impl Deck {
             }
             let tr = tracks.clone();
             r = r
-                .child(
-                    text(time(t["duration"].as_f64().unwrap_or_default()), 12., p.dim).w(px(40.)),
-                )
+                .child(row().w(px(44.)).justify_end().flex_shrink_0().child(mono(
+                    time(t["duration"].as_f64().unwrap_or_default()),
+                    12.,
+                    p.muted,
+                    cx,
+                )))
                 .child(btn(
                     cx,
                     ("more", i),
@@ -849,8 +1116,11 @@ impl Deck {
     }
     pub fn content(&self, width: f32, cx: &mut Cx) -> Div {
         let p = paint(cx);
-        let pad = if width > 680. { 28. } else { 16. };
-        let width = width - pad * 2. - 2.;
+        let pad = if width > 680. { 24. } else { 16. };
+        let width = (width - pad * 2. - 4.).max(200.);
+        let is_detail = self.route.starts_with("getArtist?")
+            || self.route.starts_with("getAlbum?")
+            || self.route.starts_with("getPlaylist?");
         let mut page = col()
             .id(("page", self.revision as usize))
             .flex_1()
@@ -859,43 +1129,76 @@ impl Deck {
             .overflow_y_scroll()
             .p(px(pad))
             .gap_4();
-        let mut title = row()
-            .gap_2()
-            .w_full()
-            .flex_shrink_0()
-            .when(self.route.starts_with("soul"), |r| {
-                r.text_color(p.accent).child(icon("soulseek", 25.))
-            })
-            .child(bold(self.title.clone(), 26., p.fg).flex_1());
-        if self.route == "home" {
-            title = title.child(
-                btn(cx, "mix", "shuffle", "Микс", false, |s, _, cx| {
-                    s.go("Микс", "getRandomSongs?size=60", cx)
-                })
-                .bg(p.card),
-            )
-        } else if !self.cards.is_empty() {
-            title = title.child(btn(
-                cx,
-                "grid",
-                if self.prefs["list"] == true {
-                    "layout-grid"
-                } else {
-                    "list"
-                },
-                "",
-                false,
-                |s, _, _| {
-                    s.prefs["list"] = json!(s.prefs["list"] != true);
-                    s.persist()
-                },
-            ))
+        if !is_detail {
+            let mut title = row()
+                .gap_2()
+                .w_full()
+                .flex_shrink_0()
+                .child(semibold(self.title.clone(), 24., p.fg).flex_1());
+            if self.route == "home" {
+                title = title.child(
+                    btn(cx, "mix", "shuffle", "Микс", false, |s, _, cx| {
+                        s.go("Микс", "getRandomSongs?size=60", cx)
+                    })
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.line),
+                )
+            } else if !self.cards.is_empty() {
+                title = title.child(btn(
+                    cx,
+                    "grid",
+                    if self.prefs["list"] == true {
+                        "layout-grid"
+                    } else {
+                        "list"
+                    },
+                    "",
+                    false,
+                    |s, _, _| {
+                        s.prefs["list"] = json!(s.prefs["list"] != true);
+                        s.persist()
+                    },
+                ))
+            }
+            page = page.child(title);
         }
-        page = page.child(title);
         if self.busy {
+            let mut skel = col().w_full().gap_5();
+            if self.route == "home" {
+                skel = skel.child(self.skeleton_line("sk-hero", 1.0, 224., p.card));
+                let cols = ((width + 16.) / 168.).floor().clamp(2., 7.) as usize;
+                let n = ((width - (cols - 1) as f32 * 16.) / cols as f32).floor();
+                let mut cards = row().w_full().justify_between();
+                for i in 0..cols {
+                    cards = cards.child(
+                        col()
+                            .w(px(n))
+                            .gap_2()
+                            .child(self.skeleton_line(("sk-c", i), 1.0, n, p.card))
+                            .child(self.skeleton_line(("sk-t", i), 0.72, 16., p.card))
+                            .child(self.skeleton_line(("sk-s", i), 0.48, 12., p.card.opacity(0.7))),
+                    );
+                }
+                skel = skel
+                    .child(self.skeleton_line("sk-h1", 0.24, 20., p.card))
+                    .child(cards);
+            } else {
+                for i in 0usize..7 {
+                    skel = skel.child(self.skeleton_line(
+                        ("sk-r", i),
+                        if i % 2 == 0 { 1.0 } else { 0.92 },
+                        48.,
+                        p.card.opacity(0.78),
+                    ));
+                }
+            }
             return div()
+                .flex()
+                .flex_col()
                 .flex_1()
-                .child(page.child(text("Загрузка…", 14., p.dim)));
+                .min_h_0()
+                .child(page.child(skel));
         }
         let v = &self.data;
         if self.route == "home" {
@@ -912,7 +1215,7 @@ impl Deck {
                 && !live.is_empty()
             {
                 page = page
-                    .child(bold("Сейчас слушают", 18., p.fg))
+                    .child(medium("Сейчас слушают", 20., p.fg))
                     .child(self.track_rows(
                         Arc::new(live.iter().take(2).cloned().collect()),
                         width,
@@ -931,10 +1234,10 @@ impl Deck {
                     page = page
                         .child(
                             row()
-                                .mt_1()
+                                .mt_2()
                                 .justify_between()
                                 .flex_shrink_0()
-                                .child(bold(label, 19., p.fg))
+                                .child(medium(label, 20., p.fg))
                                 .child(btn(
                                     cx,
                                     k,
@@ -1010,74 +1313,88 @@ impl Deck {
             }
             if let Some(folders) = v["folders"].as_array() {
                 for (i, dir) in folders.iter().enumerate() {
-                    let dir = dir.as_str().unwrap_or_default().to_owned();
-                    let name = dir.clone();
+                    let (label, route) = if let Some(s) = dir.as_str() {
+                        (
+                            s.to_owned(),
+                            format!("{}/{s}", self.route.trim_end_matches('/')),
+                        )
+                    } else {
+                        let label = name(dir).to_owned();
+                        let route = field(dir, "route").to_owned();
+                        if route.is_empty() {
+                            continue;
+                        }
+                        (label, route)
+                    };
+                    let title = label.clone();
                     page = page.child(
-                        btn(cx, ("dir", i), "folder", &name, false, move |s, _, cx| {
-                            s.go(
-                                &dir,
-                                &format!("{}/{dir}", s.route.trim_end_matches('/')),
-                                cx,
-                            )
+                        btn(cx, ("dir", i), "folder", &label, false, move |s, _, cx| {
+                            s.go(&title, &route, cx)
                         })
                         .justify_start(),
                     )
                 }
             }
-            if self.route.starts_with("getArtist?")
-                || self.route.starts_with("getAlbum?")
-                || self.route.starts_with("getPlaylist?")
-            {
-                page = page.child(self.summary(cx))
+            if is_detail {
+                page = page.child(self.summary(width, cx))
             }
             for (kind, items) in &self.cards {
                 page = page
-                    .child(bold(*kind, 18., p.fg))
+                    .child(medium(*kind, 20., p.fg))
                     .child(self.grid(items, kind, "grid", width, false, cx))
             }
             if !self.tracks.is_empty() {
-                let tr = self.tracks.clone();
-                let mut actions = row().gap_2().flex_shrink_0().child(primary(
-                    btn(
+                if !is_detail {
+                    let tr = self.tracks.clone();
+                    let mut actions = row().gap_2().flex_shrink_0().child(primary_btn(
                         cx,
                         "listen",
                         "play",
                         "Слушать",
-                        false,
                         move |s, _, cx| s.play_list(&tr, 0, cx),
-                    ),
-                    p,
-                ));
-                let tr = self.tracks.clone();
-                actions = actions.child(btn(
-                    cx,
-                    "enqueue",
-                    "list-plus",
-                    "В очередь",
-                    false,
-                    move |s, _, _| s.enqueue(&tr, false),
-                ));
-                actions = actions.child(btn(
-                    cx,
-                    "mix-page",
-                    "shuffle",
-                    if width > 530. {
-                        "Перемешать"
-                    } else {
-                        ""
-                    },
-                    false,
-                    |s, _, cx| {
-                        let mut a = s.tracks.as_ref().clone();
-                        for i in (1..a.len()).rev() {
-                            a.swap(i, player::random(i + 1))
-                        }
-                        s.play_list(&a, 0, cx)
-                    },
-                ));
-                page = page
-                    .child(actions)
-                    .child(self.track_rows(self.tracks.clone(), width, cx));
+                    ));
+                    let tr = self.tracks.clone();
+                    actions = actions.child(
+                        btn(
+                            cx,
+                            "enqueue",
+                            "list-plus",
+                            "В очередь",
+                            false,
+                            move |s, _, _| s.enqueue(&tr, false),
+                        )
+                        .h(px(36.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.line),
+                    );
+                    actions = actions.child(
+                        btn(
+                            cx,
+                            "mix-page",
+                            "shuffle",
+                            if width > 530. {
+                                "Перемешать"
+                            } else {
+                                ""
+                            },
+                            false,
+                            |s, _, cx| {
+                                let mut a = s.tracks.as_ref().clone();
+                                for i in (1..a.len()).rev() {
+                                    a.swap(i, player::random(i + 1))
+                                }
+                                s.play_list(&a, 0, cx)
+                            },
+                        )
+                        .h(px(36.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.line),
+                    );
+                    page = page.child(actions);
+                }
+                page = page.child(self.track_rows(self.tracks.clone(), width, cx));
                 if self.tracks.len() > self.prefs["limit"].as_u64().unwrap_or(100) as usize {
                     page = page.child(btn(
                         cx,
@@ -1139,4 +1456,143 @@ impl Deck {
         }
         div().flex().flex_col().flex_1().min_h_0().child(page)
     }
+}
+
+#[::core::prelude::v1::test]
+fn subsonic_only_feed_routes() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}/");
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+
+    let server = std::thread::spawn(move || {
+        while let Ok((mut sock, _)) = listener.accept() {
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut input = BufReader::new(&sock);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                if input.read_line(&mut headers).unwrap() == 0 {
+                    break;
+                }
+            }
+            let target = headers
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .unwrap_or_default();
+            let (path, query) = target.split_once('?').unwrap_or((target, ""));
+            let (status, body) = match path {
+                "/auth/login" => ("302 Found", ""),
+                "/rest/ping.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","openSubsonic":true}}"#,
+                ),
+                "/rest/getUser.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome","user":{"username":"u","adminRole":false}}}"#,
+                ),
+                "/rest/getAlbumList2.view" => {
+                    assert!(query.contains("type=newest"), "{query}");
+                    (
+                        "200 OK",
+                        r#"{"subsonic-response":{"status":"ok","albumList2":{"album":[{"id":"a1","name":"Al"}]}}}"#,
+                    )
+                }
+                "/rest/search3.view" => {
+                    assert!(query.contains("query="), "{query}");
+                    (
+                        "200 OK",
+                        r#"{"subsonic-response":{"status":"ok","searchResult3":{"song":[{"id":"s1","title":"Song"}]}}}"#,
+                    )
+                }
+                "/rest/getArtists.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","artists":{"index":[{"name":"A","artist":[{"id":"ar1","name":"Artist"}]}]}}}"#,
+                ),
+                "/rest/getIndexes.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","indexes":{"index":[{"name":"A","artist":[{"id":"1","name":"FolderA"}]}]}}}"#,
+                ),
+                "/rest/getMusicDirectory.view" => {
+                    assert!(query.contains("id=1"), "{query}");
+                    (
+                        "200 OK",
+                        r#"{"subsonic-response":{"status":"ok","directory":{"child":[{"id":"2","title":"Sub","isDir":true},{"id":"s2","title":"Track","isDir":false}]}}}"#,
+                    )
+                }
+                "/rest/getPlaylist.view" => {
+                    assert!(query.contains("id=pl1"), "{query}");
+                    (
+                        "200 OK",
+                        r#"{"subsonic-response":{"status":"ok","playlist":{"id":"pl1","name":"Mix","entry":[{"id":"s1","title":"Song"}]}}}"#,
+                    )
+                }
+                "/rest/getInternetRadioStations.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","internetRadioStations":{"internetRadioStation":[{"id":"r1","name":"Radio","streamUrl":"https://r.test/s"}]}}}"#,
+                ),
+                "/rest/getShares.view" => (
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"ok","shares":{"share":[{"id":"sh1","url":"https://s.test/share/sh1"}]}}}"#,
+                ),
+                other => panic!("unexpected route: {other}"),
+            };
+            let extra = if status.starts_with("302") {
+                "Location: https://oauth.example.test/authorize\r\n"
+            } else {
+                ""
+            };
+            write!(
+                sock,
+                "HTTP/1.1 {status}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let api = Api::connect(base, "u".into(), "p".into(), LoginMode::Navidrome).unwrap();
+    assert!(!api.has_native());
+
+    let albums = feed(&api, "albums?sort=recently_added&order=desc").unwrap();
+    assert_eq!(albums["albumList2"]["album"][0]["id"], "a1");
+    assert_eq!(albums["albumList2"]["album"][0]["coverArt"], "al-a1");
+
+    let songs_res = feed(&api, "songs").unwrap();
+    assert_eq!(songs_res["album"]["song"][0]["id"], "s1");
+
+    let artists = feed(&api, "artists").unwrap();
+    assert_eq!(
+        artists["artists"]["index"][0]["artist"][0]["coverArt"],
+        "ar-ar1"
+    );
+
+    let root = feed(&api, "folders").unwrap();
+    assert_eq!(root["folders"][0]["name"], "FolderA");
+    assert_eq!(root["folders"][0]["route"], "folders/dir/1");
+
+    let dir = feed(&api, "folders/dir/1").unwrap();
+    assert_eq!(dir["folders"][0]["route"], "folders/dir/2");
+    assert_eq!(dir["album"]["song"][0]["id"], "s2");
+
+    let pl = feed(&api, "getPlaylist?id=pl1").unwrap();
+    assert_eq!(pl["playlist"]["entry"][0]["id"], "s1");
+
+    let radio = feed(&api, "nd/radio").unwrap();
+    assert_eq!(radio[0]["id"], "r1");
+
+    let share = feed(&api, "nd/share").unwrap();
+    assert_eq!(share[0]["url"], "https://s.test/share/sh1");
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    server.join().unwrap();
 }

@@ -64,17 +64,36 @@ pub const COLORS: &[(&str, [u32; 6])] = &[
         "Solarized",
         [0x002b36, 0x00212a, 0x073642, 0xeee8d5, 0x93a1a1, 0x2aa198],
     ),
+    (
+        "Catppuccin Blue",
+        [0x1e1e2e, 0x181825, 0x313244, 0xcdd6f4, 0xa6adc8, 0x89b4fa],
+    ),
+    (
+        "Kanagawa",
+        [0x1f1f28, 0x16161d, 0x2a2a37, 0xdcd7ba, 0xa6a69c, 0x7e9cd8],
+    ),
+    (
+        "Oxocarbon",
+        [0x161616, 0x101010, 0x262626, 0xf2f4f8, 0x9ea5b0, 0x78a9ff],
+    ),
 ];
+
 #[derive(Clone, Copy)]
 pub struct Paint {
     pub base: Hsla,
     pub nav: Hsla,
     pub card: Hsla,
+    pub raised: Hsla,
     pub fg: Hsla,
     pub dim: Hsla,
+    pub muted: Hsla,
     pub accent: Hsla,
     pub line: Hsla,
     pub on: Hsla,
+    pub dark: bool,
+    pub orbit: bool,
+    pub transparent: bool,
+    pub album_tint: bool,
 }
 impl Global for Paint {}
 pub fn paint(cx: &App) -> Paint {
@@ -85,6 +104,18 @@ pub fn palette(i: usize, light: bool) -> [u32; 6] {
         [0xf5f7fb, 0xebeef6, 0xe1e6f0, 0x1b2537, 0x546179, 0x305ec7]
     } else {
         COLORS[i].1
+    }
+}
+pub fn window_background_for(prefs: &V) -> WindowBackgroundAppearance {
+    let orbit = prefs["layout"].as_u64().unwrap_or(0) == 2;
+    let transparent = prefs["transparent"].as_bool().unwrap_or(true);
+    let frost = prefs["frost"].as_bool().unwrap_or(true);
+    if !orbit || !transparent {
+        WindowBackgroundAppearance::Opaque
+    } else if frost {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Transparent
     }
 }
 pub fn path() -> std::path::PathBuf {
@@ -103,6 +134,96 @@ pub fn save(v: &V) -> std::io::Result<()> {
     fs::create_dir_all(p.parent().unwrap())?;
     fs::write(p, v.to_string())
 }
+
+fn mix_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let a = a.to_rgb();
+    let b = b.to_rgb();
+    Hsla::from(Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: 1.0,
+    })
+}
+
+fn relative_luminance(c: Hsla) -> f32 {
+    let rgb = c.to_rgb();
+    let lin = |ch: f32| {
+        if ch <= 0.03928 {
+            ch / 12.92
+        } else {
+            ((ch + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn readable_on(bg: Hsla) -> Hsla {
+    let dark_ink: Hsla = rgb(0x111214).into();
+    let light_ink = white();
+    if contrast_ratio(bg, dark_ink) >= contrast_ratio(bg, light_ink) {
+        dark_ink
+    } else {
+        light_ink
+    }
+}
+
+pub fn extract_tint(render: &RenderImage, dark: bool) -> Option<Hsla> {
+    let bytes = render.as_bytes(0)?;
+    let pixels = bytes.len() / 4;
+    if pixels == 0 {
+        return None;
+    }
+    let step = (pixels / 256).max(1);
+    let mut sum_cos = 0.0f32;
+    let mut sum_sin = 0.0f32;
+    let mut sum_s = 0.0f32;
+    let mut sum_l = 0.0f32;
+    let mut weight = 0.0f32;
+    for idx in (0..pixels).step_by(step) {
+        let o = idx * 4;
+        let a = bytes[o + 3];
+        if a < 180 {
+            continue;
+        }
+        // GPUI RenderImage stores BGRA8 bytes.
+        let c = Hsla::from(Rgba {
+            r: bytes[o + 2] as f32 / 255.0,
+            g: bytes[o + 1] as f32 / 255.0,
+            b: bytes[o] as f32 / 255.0,
+            a: 1.0,
+        });
+        if c.s < 0.16 || c.l < 0.10 || c.l > 0.90 {
+            continue;
+        }
+        let w = c.s * c.s * (1.0 - (c.l - 0.5).abs() * 1.35).max(0.1);
+        let angle = c.h * std::f32::consts::TAU;
+        sum_cos += angle.cos() * w;
+        sum_sin += angle.sin() * w;
+        sum_s += c.s * w;
+        sum_l += c.l * w;
+        weight += w;
+    }
+    if weight < 0.15 {
+        return None;
+    }
+    let h = (sum_sin.atan2(sum_cos) / std::f32::consts::TAU).rem_euclid(1.0);
+    let s = (sum_s / weight).clamp(0.32, 0.64);
+    let l = if dark {
+        (sum_l / weight).clamp(0.48, 0.64)
+    } else {
+        (sum_l / weight).clamp(0.34, 0.48)
+    };
+    Some(hsla(h, s, l, 1.0))
+}
+
 impl Deck {
     pub fn layout(&self) -> usize {
         (self.prefs["layout"].as_u64().unwrap_or(0) as usize).min(2)
@@ -110,12 +231,34 @@ impl Deck {
     pub fn scheme(&self) -> usize {
         (self.prefs["scheme"].as_u64().unwrap_or(0) as usize).min(COLORS.len() - 1)
     }
+    pub fn transparent(&self) -> bool {
+        self.prefs["transparent"].as_bool().unwrap_or(true)
+    }
+    pub fn frost(&self) -> bool {
+        self.prefs["frost"].as_bool().unwrap_or(true)
+    }
+    pub fn opacity(&self) -> f32 {
+        self.prefs["opacity"]
+            .as_f64()
+            .unwrap_or(0.84)
+            .clamp(0.40, 0.98) as f32
+    }
+    pub fn album_tint(&self) -> bool {
+        self.prefs["album_tint"]
+            .as_bool()
+            .or_else(|| self.prefs["glow"].as_bool())
+            .unwrap_or(true)
+    }
+    pub fn reduce_motion(&self) -> bool {
+        self.prefs["reduce_motion"] == true
+    }
     pub fn restyle(&mut self, w: &mut Window, cx: &mut App) {
         let light = matches!(
             w.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
         self.light = light;
+        w.set_background_appearance(window_background_for(&self.prefs));
         let mut pal = palette(self.scheme(), light);
         for (i, key) in ["base", "nav", "card", "fg", "dim", "accent"]
             .iter()
@@ -125,23 +268,26 @@ impl Deck {
                 pal[i] = v as u32
             }
         }
-        let [mut base, mut nav, card, fg, dim, accent] = pal.map(|c| Hsla::from(rgb(c)));
+        let [mut base, mut nav, mut card, fg, dim, accent] = pal.map(|c| Hsla::from(rgb(c)));
         self.logo = mark(accent);
         let dark = base.l < 0.5;
         let orbit = self.layout() == 2;
-        if orbit {
-            base.a = self.prefs["opacity"]
-                .as_f64()
-                .unwrap_or(0.82)
-                .clamp(0.45, 1.0) as f32;
-            nav.a = 0.63;
+        let transparent = orbit && self.transparent();
+        let album_tint = self.album_tint();
+        let line = fg.opacity(if dark { 0.08 } else { 0.10 });
+        let muted = mix_color(dim, base, if dark { 0.16 } else { 0.12 });
+        let mut raised = mix_color(card, fg, if dark { 0.06 } else { 0.04 });
+
+        if transparent {
+            let alpha = self.opacity();
+            // Crisp flat translucency without milky veils or specular rims.
+            base.a = alpha;
+            nav.a = (alpha * 0.86).clamp(0.42, 0.94);
+            card.a = (alpha * 0.80).clamp(0.38, 0.90);
+            raised.a = (alpha * 0.88).clamp(0.46, 0.94);
         }
-        let on = if accent.to_rgb().g > 0.65 || accent.l > 0.73 {
-            rgb(0x10131a).into()
-        } else {
-            white()
-        };
-        let line = fg.opacity(0.092);
+
+        let on = readable_on(accent);
         Theme::change(
             if dark {
                 ThemeMode::Dark
@@ -156,17 +302,37 @@ impl Deck {
         theme.colors.background = base;
         theme.colors.foreground = fg;
         theme.colors.primary = accent;
+        theme.colors.primary_foreground = on;
+        theme.colors.ring = accent.opacity(0.65);
+        theme.colors.caret = accent;
+        theme.colors.selection = accent.opacity(0.22);
+        theme.colors.border = line;
+        theme.colors.input = fg.opacity(if dark { 0.12 } else { 0.14 });
+        theme.colors.muted = card;
+        theme.colors.muted_foreground = dim;
+        theme.colors.popover = if transparent { nav.opacity(0.96) } else { nav };
+        theme.colors.popover_foreground = fg;
         theme.colors.title_bar = nav;
         theme.colors.title_bar_border = line;
+        theme.colors.scrollbar = transparent_black();
+        theme.colors.scrollbar_thumb = fg.opacity(if dark { 0.16 } else { 0.20 });
+        theme.colors.scrollbar_thumb_hover = fg.opacity(if dark { 0.30 } else { 0.34 });
+
         cx.set_global(Paint {
             base,
             nav,
             card,
+            raised,
             fg,
             dim,
+            muted,
             accent,
             line,
             on,
+            dark,
+            orbit,
+            transparent,
+            album_tint,
         });
     }
     pub fn persist(&mut self) {
@@ -214,6 +380,7 @@ pub fn mark(accent: Hsla) -> Arc<Image> {
 }
 #[::core::prelude::v1::test]
 fn logo_follows_accent() {
+    assert_eq!(COLORS.len() % 2, 0);
     for (_, colors) in COLORS {
         let svg = tinted_mark(rgb(colors[5]).into());
         assert!(!svg.contains("#ed2042"));
@@ -222,5 +389,24 @@ fn logo_follows_accent() {
     assert_ne!(
         tinted_mark(rgb(0x1ed760).into()),
         tinted_mark(rgb(0xff4968).into())
+    );
+}
+#[::core::prelude::v1::test]
+fn orbit_background_modes() {
+    assert_eq!(
+        window_background_for(&json!({"layout": 0})),
+        WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(
+        window_background_for(&json!({"layout": 2})),
+        WindowBackgroundAppearance::Blurred
+    );
+    assert_eq!(
+        window_background_for(&json!({"layout": 2, "transparent": true, "frost": false})),
+        WindowBackgroundAppearance::Transparent
+    );
+    assert_eq!(
+        window_background_for(&json!({"layout": 2, "transparent": false, "frost": true})),
+        WindowBackgroundAppearance::Opaque
     );
 }
