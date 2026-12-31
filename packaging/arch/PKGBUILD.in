@@ -1,0 +1,36 @@
+# Maintainer: p0lymatic
+pkgname=groovefold
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Native music player for Navidrome and Groovefold'
+arch=('x86_64')
+url='https://github.com/p0lymatic/GroovefoldDesktop'
+license=('MIT')
+depends=('curl' 'glib2' 'glibc' 'libgcc' 'libxcb' 'fontconfig' 'libxkbcommon-x11'
+         'mpv' 'wayland' 'vulkan-icd-loader' 'ca-certificates')
+makedepends=('rust' 'pkgconf')
+optdepends=('xdg-desktop-portal: system file dialogs')
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+options=('!strip')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    cargo build --frozen --release
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    cargo test --frozen --release
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    make install-files DESTDIR="$pkgdir" PREFIX=/usr BINARY="${CARGO_TARGET_DIR:-target}/release/groovefold-desktop"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

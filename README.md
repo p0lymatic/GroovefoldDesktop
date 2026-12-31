@@ -31,7 +31,7 @@
 | --- | --- |
 | `.deb` (Ubuntu 24.04) | `sudo apt install ./groovefold-desktop_ВЕРСИЯ_amd64.deb` |
 | `.AppImage` (glibc 2.39+) | `chmod +x Groovefold-ВЕРСИЯ-x86_64.AppImage`, затем запустить файл |
-| `.pkg.tar.zst` (Arch Linux) | `sudo pacman -U ./groovefold-desktop-ВЕРСИЯ-1-x86_64.pkg.tar.zst` |
+| `.pkg.tar.zst` (Arch Linux) | `sudo pacman -U ./groovefold-ВЕРСИЯ-1-x86_64.pkg.tar.zst` |
 
 Для GPUI нужен рабочий графический драйвер с Vulkan. Если AppImage не может подключить FUSE, запусти файл с параметром `--appimage-extract-and-run`.
 
@@ -48,6 +48,7 @@ cargo build --release --locked
 Команда `make install PREFIX="$HOME/.local"` устанавливает программу и ярлык в пользовательский каталог. Для запуска через меню нужен `~/.local/bin` в PATH графического сеанса. Старый клиент GTK4 доступен через `cargo run --features gtk --bin groovefold-gtk`.
 
 Основной клиент проверен на Linux Wayland. GPUI поддерживает macOS и Windows, но для Groovefold на них ещё предстоит собрать и проверить приложение с libmpv и оформить платформенные пакеты.
+
 
 ## Вход
 

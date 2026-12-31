@@ -1,0 +1,132 @@
+name: Linux packages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["package"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Package version must use MAJOR.MINOR.PATCH")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + version:
+              raise SystemExit("Release tag must match v<package.version> in Cargo.toml")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"number={version}", file=output)
+          PY
+
+  ubuntu:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake pkg-config \
+            libmpv-dev libcurl4-openssl-dev libssl-dev libglib2.0-dev libfontconfig1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            libvulkan-dev desktop-file-utils patchelf squashfs-tools
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test and build
+        run: |
+          cargo fmt --check
+          cargo test --release --locked
+          cargo build --release --locked
+          desktop-file-validate packaging/io.github.p0lymatic.Groovefold.desktop
+      - name: Build and verify deb and AppImage
+        run: |
+          bash packaging/linux/package-deb.sh "$VERSION" dist
+          dpkg-deb --contents "dist/groovefold-desktop_${VERSION}_amd64.deb"
+          bash packaging/linux/package-appimage.sh "$VERSION" dist
+          (
+            cd "$RUNNER_TEMP"
+            "$GITHUB_WORKSPACE/dist/Groovefold-$VERSION-x86_64.AppImage" --appimage-extract >/dev/null
+            test -x squashfs-root/usr/bin/groovefold-desktop
+            find squashfs-root/usr/lib -name 'libmpv.so.2' -print | grep -q .
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ubuntu-packages
+          path: dist/*
+          if-no-files-found: error
+
+  arch:
+    needs: version
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git rust pkgconf curl glib2 libgcc libxcb \
+            fontconfig libxkbcommon-x11 mpv wayland vulkan-icd-loader ca-certificates
+          useradd --create-home builder
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build Arch package and export AUR recipe
+        run: |
+          set -o pipefail
+          recipe=$(mktemp -d)
+          bash packaging/arch/prepare-release.sh "$VERSION" "$recipe"
+          chown -R builder:builder "$recipe"
+          cd "$recipe"
+          runuser -u builder -- makepkg --noconfirm
+          runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
+          built_package=$(runuser -u builder -- makepkg --packagelist)
+          pacman -Qip "$built_package"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$built_package" "groovefold-$VERSION.tar.gz" "$GITHUB_WORKSPACE/dist/"
+          tar -czf "$GITHUB_WORKSPACE/dist/groovefold-aur-$VERSION.tar.gz" PKGBUILD .SRCINFO
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: arch-packages
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [ubuntu, arch]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: '*-packages'
+          merge-multiple: true
+      - name: Publish release with checksums
+        working-directory: dist
+        run: |
+          sha256sum -- *.deb *.AppImage *.pkg.tar.zst *.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            *.deb *.AppImage *.pkg.tar.zst *.tar.gz SHA256SUMS
