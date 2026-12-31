@@ -3,42 +3,13 @@ use crate::lyrics::word_progress;
 
 pub const FS_STYLES: [&str; 4] = ["Авто", "Apple Music", "Spotify", "Orbit"];
 
-fn tint_backdrop(accent: Hsla, dark: bool) -> (Hsla, Hsla, Hsla) {
-    let h = accent.h;
-    let s = accent.s.clamp(0.45, 0.78);
-    if dark {
-        (
-            hsla(h, s, 0.22, 1.0),
-            hsla(
-                (h + 0.04).rem_euclid(1.0),
-                (s * 0.85).clamp(0.32, 0.72),
-                0.12,
-                1.0,
-            ),
-            hsla(
-                (h - 0.05).rem_euclid(1.0),
-                (s * 0.9).clamp(0.4, 0.82),
-                0.34,
-                0.42,
-            ),
-        )
-    } else {
-        (
-            hsla(h, s, 0.26, 1.0),
-            hsla(
-                (h + 0.04).rem_euclid(1.0),
-                (s * 0.85).clamp(0.35, 0.72),
-                0.14,
-                1.0,
-            ),
-            hsla(
-                (h - 0.05).rem_euclid(1.0),
-                (s * 0.9).clamp(0.4, 0.82),
-                0.38,
-                0.40,
-            ),
-        )
+fn backdrop_tones(accent: Hsla, use_tint: bool) -> (Hsla, Hsla) {
+    if !use_tint {
+        return (rgb(0x161618).into(), rgb(0x0f0f11).into());
     }
+    let h = accent.h;
+    let s = accent.s.clamp(0.24, 0.48);
+    (hsla(h, s, 0.18, 1.0), hsla(h, s * 0.85, 0.11, 1.0))
 }
 
 fn remaining_time(pos: f64, dur: f64) -> String {
@@ -46,17 +17,12 @@ fn remaining_time(pos: f64, dur: f64) -> String {
     format!("-{}", time(rem))
 }
 
-fn interlude_dots(progress: f32, color: Hsla, reduce_motion: bool) -> Div {
-    let mut dots = row().gap(px(9.)).py_2().items_center();
+fn interlude_dots(progress: f32, color: Hsla) -> Div {
+    let mut dots = row().gap_2().py_2().items_center();
     for i in 0..3 {
         let seg = ((progress * 3.0) - i as f32).clamp(0.0, 1.0);
-        let alpha = 0.26 + seg * 0.74;
-        let size_px = if reduce_motion { 9.5 } else { 9.0 + seg * 2.2 };
-        let dot = div()
-            .size(px(size_px))
-            .rounded_full()
-            .bg(color.opacity(alpha));
-        dots = dots.child(dot);
+        let alpha = 0.25 + seg * 0.75;
+        dots = dots.child(div().size(px(8.)).rounded_full().bg(color.opacity(alpha)));
     }
     dots
 }
@@ -68,35 +34,39 @@ impl Deck {
         let bg_track = if light_on_dark {
             black().opacity(0.24)
         } else {
-            p.card.opacity(0.65)
+            p.card
         };
-        let mut pills = row()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded_full()
+        let mut tabs = row()
+            .p_1()
+            .gap_1()
+            .rounded(px(12.))
             .bg(bg_track)
             .border_1()
-            .border_color(fg.opacity(0.12));
+            .border_color(if light_on_dark {
+                white().opacity(0.10)
+            } else {
+                p.line
+            });
         for (i, label) in ["Apple", "Spotify", "Orbit"].into_iter().enumerate() {
             let chosen = active_style == i;
-            pills = pills.child(
+            tabs = tabs.child(
                 row()
                     .id(("fs-switch", i))
-                    .h(px(24.))
-                    .px(px(10.))
-                    .rounded_full()
+                    .h(px(28.))
+                    .px_3()
+                    .rounded(px(8.))
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .font_weight(if chosen {
-                        FontWeight::SEMIBOLD
-                    } else {
                         FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
                     })
                     .text_color(if chosen {
                         if light_on_dark {
-                            rgb(0x111216).into()
+                            rgb(0x111214).into()
                         } else {
-                            p.on
+                            p.fg
                         }
                     } else {
                         fg.opacity(0.72)
@@ -105,7 +75,7 @@ impl Deck {
                         if light_on_dark {
                             white().opacity(0.92)
                         } else {
-                            p.accent
+                            p.raised
                         }
                     } else {
                         transparent_black()
@@ -114,7 +84,7 @@ impl Deck {
                         if chosen {
                             s
                         } else {
-                            s.bg(fg.opacity(0.12)).text_color(fg)
+                            s.bg(fg.opacity(0.10)).text_color(fg)
                         }
                     })
                     .child(label)
@@ -129,7 +99,7 @@ impl Deck {
                     })),
             );
         }
-        pills
+        tabs
     }
 
     fn fs_sync_controls(&self, light_on_dark: bool, cx: &Cx) -> Div {
@@ -140,29 +110,19 @@ impl Deck {
         } else {
             p.dim
         };
-        let pill_bg = if light_on_dark {
-            white().opacity(0.10)
+        let box_bg = if light_on_dark {
+            white().opacity(0.08)
         } else {
-            p.card.opacity(0.65)
+            p.card
+        };
+        let border = if light_on_dark {
+            white().opacity(0.12)
+        } else {
+            p.line
         };
         let mut bar = row().gap_2().items_center();
         if !self.lyrics.source.is_empty() {
-            bar = bar.child(
-                row()
-                    .h(px(24.))
-                    .px(px(9.))
-                    .rounded_full()
-                    .bg(pill_bg)
-                    .border_1()
-                    .border_color(fg.opacity(0.12))
-                    .gap(px(5.))
-                    .text_size(px(11.))
-                    .text_color(dim)
-                    .when(self.lyrics.enhanced, |r| {
-                        r.child(div().size(px(6.)).rounded_full().bg(p.accent))
-                    })
-                    .child(self.lyrics.source.clone()),
-            );
+            bar = bar.child(mono(self.lyrics.source.clone(), 12., dim, cx));
         }
         if self.lyrics.synced {
             let offset_label = if self.lyrics_offset.abs() < 0.01 {
@@ -170,16 +130,17 @@ impl Deck {
             } else {
                 format!("{:+.2}s", self.lyrics_offset)
             };
-            let nudge = |id: &'static str, lbl: &'static str, delta: f64| {
+            let nudge = |id: &'static str, lbl: String, delta: f64| {
                 row()
                     .id(id)
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded_full()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
+                    .font_family(Theme::global(cx).mono_font_family.clone())
                     .text_color(dim)
-                    .hover(move |s| s.bg(fg.opacity(0.14)).text_color(fg))
+                    .hover(move |s| s.bg(fg.opacity(0.12)).text_color(fg))
                     .child(lbl)
                     .on_mouse_down(MouseButton::Left, |_, w, cx| {
                         w.prevent_default();
@@ -198,26 +159,21 @@ impl Deck {
             };
             bar = bar.child(
                 row()
-                    .rounded_full()
-                    .bg(pill_bg)
+                    .rounded(px(8.))
+                    .bg(box_bg)
                     .border_1()
-                    .border_color(fg.opacity(0.12))
-                    .px(px(2.))
-                    .child(nudge("fs-sync-minus", "−0.25", -0.25))
-                    .child(nudge("fs-sync-reset", "", 0.0).child(offset_label))
-                    .child(nudge("fs-sync-plus", "+0.25", 0.25)),
+                    .border_color(border)
+                    .p(px(2.))
+                    .child(nudge("fs-sync-minus", "−0.25".into(), -0.25))
+                    .child(nudge("fs-sync-reset", offset_label, 0.0))
+                    .child(nudge("fs-sync-plus", "+0.25".into(), 0.25)),
             );
         }
         bar
     }
 
-    /// Renders synced / ELRC / plain lyrics stream cleanly for Apple, Spotify, or Orbit fullscreen.
-    fn fs_lyrics_stream(
-        &self,
-        style: usize, // 0 = Apple, 1 = Spotify, 2 = Orbit
-        ambient: Hsla,
-        cx: &Cx,
-    ) -> AnyElement {
+    /// Renders synced / ELRC / plain lyrics stream for Apple, Spotify, or Orbit fullscreen.
+    fn fs_lyrics_stream(&self, style: usize, cx: &Cx) -> AnyElement {
         let p = paint(cx);
         let m = self.music.as_ref().unwrap();
         let pos = (m.position + self.lyrics_offset).max(0.0);
@@ -225,11 +181,11 @@ impl Deck {
         let interlude = self.lyrics.interlude(pos);
         let light_on_dark = style != 2 || p.dark;
         let base_fg = if style == 2 { p.fg } else { white() };
-        let accent = if style == 2 { ambient } else { white() };
+        let accent = if style == 2 { p.accent } else { white() };
         let font_px = match style {
-            0 => 29.,
+            0 => 28.,
             1 => 32.,
-            _ => 25.,
+            _ => 24.,
         };
 
         if self.lyrics_loading {
@@ -238,10 +194,10 @@ impl Deck {
                 .justify_center()
                 .gap_4()
                 .px_2()
-                .child(self.skeleton_line("fs-sk-1", 0.72, 26., base_fg.opacity(0.14)))
-                .child(self.skeleton_line("fs-sk-2", 0.56, 26., base_fg.opacity(0.11)))
-                .child(self.skeleton_line("fs-sk-3", 0.80, 26., base_fg.opacity(0.09)))
-                .child(self.skeleton_line("fs-sk-4", 0.48, 26., base_fg.opacity(0.07)))
+                .child(self.skeleton_line("fs-sk-1", 0.72, 24., base_fg.opacity(0.14)))
+                .child(self.skeleton_line("fs-sk-2", 0.56, 24., base_fg.opacity(0.11)))
+                .child(self.skeleton_line("fs-sk-3", 0.80, 24., base_fg.opacity(0.09)))
+                .child(self.skeleton_line("fs-sk-4", 0.48, 24., base_fg.opacity(0.07)))
                 .into_any_element();
         }
 
@@ -252,8 +208,8 @@ impl Deck {
                 .items_center()
                 .gap_3()
                 .text_color(base_fg.opacity(0.55))
-                .child(icon("file-text", 36.))
-                .child(bold("Текст песни не найден", 18., base_fg.opacity(0.82)))
+                .child(icon("file-text", 32.))
+                .child(medium("Текст песни не найден", 16., base_fg.opacity(0.84)))
                 .child(text(
                     if self.online_lyrics() {
                         "Проверены Navidrome, LRCLIB и онлайн-базы"
@@ -261,24 +217,24 @@ impl Deck {
                         "Включите онлайн-поиск текстов в настройках"
                     },
                     13.,
-                    base_fg.opacity(0.52),
+                    base_fg.opacity(0.56),
                 ))
                 .child(
                     row()
                         .id("fs-retry-lyrics")
                         .mt_2()
-                        .h(px(34.))
+                        .h(px(36.))
                         .px_4()
                         .gap_2()
-                        .rounded_full()
+                        .rounded(px(8.))
                         .cursor_pointer()
-                        .bg(base_fg.opacity(0.12))
+                        .bg(base_fg.opacity(0.10))
                         .border_1()
-                        .border_color(base_fg.opacity(0.16))
+                        .border_color(base_fg.opacity(0.14))
                         .text_color(base_fg)
                         .text_size(px(13.))
-                        .hover(move |s| s.bg(base_fg.opacity(0.20)))
-                        .child(icon("refresh-cw", 14.))
+                        .hover(move |s| s.bg(base_fg.opacity(0.16)))
+                        .child(icon("refresh-cw", 16.))
                         .child("Повторить поиск")
                         .on_click(cx.listener(|s, _, _, cx| {
                             if let Some(id) = s
@@ -304,8 +260,8 @@ impl Deck {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .pt(px(if style == 1 { 42. } else { 56. }))
-            .pb(px(140.))
+            .pt(px(if style == 1 { 40. } else { 56. }))
+            .pb(px(128.))
             .gap(px(if style == 1 { 16. } else { 20. }))
             .on_scroll(cx.listener(|s, _, _, _| {
                 s.lyrics_manual_at = Some(Instant::now());
@@ -320,14 +276,14 @@ impl Deck {
             let seek_at = line.start;
             let show_interlude_before = i == 0 && interlude.is_some() && active.is_none();
 
-            // Instrumental empty line in middle of song
             if line.text.trim().is_empty() {
                 if is_active && let Some(prog) = interlude {
-                    list = list.child(div().id(("fs-line", i)).py_1().child(interlude_dots(
-                        prog,
-                        accent,
-                        self.reduce_motion(),
-                    )));
+                    list = list.child(
+                        div()
+                            .id(("fs-line", i))
+                            .py_1()
+                            .child(interlude_dots(prog, accent)),
+                    );
                 } else {
                     list = list.child(div().id(("fs-line", i)).h(px(8.)));
                 }
@@ -339,40 +295,33 @@ impl Deck {
             } else if is_active {
                 1.0
             } else if style == 1 {
-                // Spotify: past lines muted, upcoming lines bright and readable
                 if is_past {
                     0.36
                 } else {
-                    (0.78 - (distance.min(5) as f32 * 0.04)).max(0.56)
+                    (0.76 - (distance.min(5) as f32 * 0.04)).max(0.56)
                 }
             } else if style == 0 {
-                // Apple Music: soft fade away from active line
                 if is_past {
                     0.28
                 } else {
-                    (0.42 - (distance.min(5) as f32 * 0.045)).max(0.20)
+                    (0.42 - (distance.min(5) as f32 * 0.04)).max(0.22)
                 }
+            } else if is_past {
+                0.32
             } else {
-                // Orbit glass: clear hierarchy
-                if is_past {
-                    0.32
-                } else {
-                    (0.52 - (distance.min(5) as f32 * 0.04)).max(0.28)
-                }
+                (0.52 - (distance.min(5) as f32 * 0.04)).max(0.28)
             };
 
             let mut item = col()
                 .id(("fs-line", i))
                 .w_full()
                 .gap_2()
-                .rounded_lg()
-                .px(px(if style == 2 { 14. } else { 6. }))
-                .py(px(4.))
+                .rounded(px(8.))
+                .px(px(if style == 2 { 12. } else { 8. }))
+                .py_1()
                 .when(seek_at.is_some(), |d| d.cursor_pointer())
                 .when(style == 2 && is_active, |d| {
-                    d.bg(ambient.opacity(if p.dark { 0.14 } else { 0.12 }))
-                        .border_l_2()
-                        .border_color(ambient)
+                    d.bg(p.raised).border_l_2().border_color(p.accent)
                 })
                 .hover(move |s| {
                     if seek_at.is_some() {
@@ -388,11 +337,10 @@ impl Deck {
                 });
 
             if show_interlude_before && let Some(prog) = interlude {
-                item = item.child(interlude_dots(prog, accent, self.reduce_motion()));
+                item = item.child(interlude_dots(prog, accent));
             }
 
             if is_active && !line.words.is_empty() {
-                // Enhanced LRC word-by-word karaoke illumination!
                 let line_end = self.lyrics.line_end(i);
                 let mut words_row = div()
                     .flex()
@@ -401,7 +349,7 @@ impl Deck {
                     .w_full()
                     .text_size(px(font_px))
                     .line_height(px(font_px * 1.28))
-                    .font_weight(FontWeight::BOLD);
+                    .font_weight(FontWeight::SEMIBOLD);
                 for (wi, w_tok) in line.words.iter().enumerate() {
                     let next_start = line.words.get(wi + 1).map(|nw| nw.start);
                     let wp = word_progress(w_tok, next_start, line_end, pos);
@@ -415,24 +363,12 @@ impl Deck {
                         0.36
                     };
                     let word_color = if style == 2 && (sung || active_word) {
-                        if active_word { ambient } else { base_fg }
+                        if active_word { p.accent } else { base_fg }
                     } else {
                         base_fg.opacity(w_alpha)
                     };
-                    let lift = if self.reduce_motion() {
-                        0.0
-                    } else if active_word {
-                        -1.5 * (wp * std::f32::consts::PI).sin()
-                    } else {
-                        0.0
-                    };
-                    words_row = words_row.child(
-                        div()
-                            .relative()
-                            .top(px(lift))
-                            .text_color(word_color)
-                            .child(w_tok.text.clone()),
-                    );
+                    words_row =
+                        words_row.child(div().text_color(word_color).child(w_tok.text.clone()));
                 }
                 item = item.child(words_row);
             } else {
@@ -444,24 +380,23 @@ impl Deck {
                 item = item.child(
                     div()
                         .w_full()
-                        .text_size(px(if is_active && style == 0 {
-                            font_px + 2.
-                        } else {
-                            font_px
-                        }))
+                        .text_size(px(font_px))
                         .line_height(px(font_px * 1.28))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(if is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
                         .text_color(text_color)
                         .child(line.text.clone()),
                 );
             }
 
-            // Show trailing interlude dots if we finished this line and a long gap follows
             if is_active
                 && let Some(prog) = interlude
                 && line.end.is_some_and(|e| pos > e + 0.4)
             {
-                item = item.child(interlude_dots(prog, accent, self.reduce_motion()));
+                item = item.child(interlude_dots(prog, accent));
             }
 
             if let Some(t) = seek_at {
@@ -485,7 +420,7 @@ impl Deck {
         let m = self.music.as_ref().unwrap();
         let fg = if light_on_dark { white() } else { p.fg };
         let dim = if light_on_dark {
-            white().opacity(0.62)
+            white().opacity(0.64)
         } else {
             p.dim
         };
@@ -512,42 +447,51 @@ impl Deck {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .rounded(px(10.))
+                    .rounded(px(8.))
                     .cursor_pointer()
                     .when(active, |r| {
-                        r.bg(accent.opacity(0.20))
-                            .border_1()
-                            .border_color(accent.opacity(0.32))
+                        r.bg(if light_on_dark {
+                            white().opacity(0.10)
+                        } else {
+                            p.raised
+                        })
+                        .border_1()
+                        .border_color(if light_on_dark {
+                            white().opacity(0.14)
+                        } else {
+                            p.line
+                        })
                     })
-                    .hover(move |r| r.bg(fg.opacity(0.10)))
+                    .hover(move |r| r.bg(fg.opacity(0.08)))
                     .child(
                         row()
-                            .w(px(22.))
-                            .justify_center()
+                            .w(px(24.))
+                            .justify_end()
                             .flex_shrink_0()
                             .child(if active {
                                 equalizer(("fs-q-eq", i), playing, accent, self.reduce_motion())
                                     .into_any_element()
                             } else {
-                                text(format!("{:02}", i + 1), 12., dim).into_any_element()
+                                mono(format!("{}", i + 1), 12., dim, cx).into_any_element()
                             }),
                     )
-                    .child(self.art(t, 38., cx))
+                    .child(self.art(t, 40., cx))
                     .child(
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(bold(
+                            .child(medium(
                                 name(t).to_owned(),
                                 14.,
                                 if active { accent } else { fg },
                             ))
                             .child(text(field(t, "artist").to_owned(), 12., dim)),
                     )
-                    .child(row().w(px(40.)).justify_end().child(text(
+                    .child(row().w(px(44.)).justify_end().child(mono(
                         time(t["duration"].as_f64().unwrap_or_default()),
                         12.,
                         dim,
+                        cx,
                     )))
                     .on_click(cx.listener(move |s, _, _, cx| s.play(i, cx))),
             );
@@ -572,18 +516,18 @@ impl Deck {
         let color = if active { accent } else { fg.opacity(0.76) };
         row()
             .id(id)
-            .size(px(34.))
+            .size(px(32.))
             .justify_center()
-            .rounded_lg()
+            .rounded(px(8.))
             .cursor_pointer()
             .text_color(color)
             .bg(if active {
-                fg.opacity(0.14)
+                fg.opacity(0.12)
             } else {
                 transparent_black()
             })
-            .hover(move |s| s.bg(fg.opacity(0.16)).text_color(fg))
-            .active(move |s| s.bg(fg.opacity(0.24)))
+            .hover(move |s| s.bg(fg.opacity(0.14)).text_color(fg))
+            .active(move |s| s.bg(fg.opacity(0.20)))
             .child(icon(glyph, size))
             .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
@@ -637,26 +581,6 @@ impl Deck {
             cx.notify();
         };
 
-        let fill = if self.reduce_motion() {
-            div()
-                .h_full()
-                .rounded_full()
-                .bg(fill_color)
-                .w(relative(q))
-                .into_any_element()
-        } else {
-            div()
-                .h_full()
-                .rounded_full()
-                .bg(fill_color)
-                .with_spring(
-                    SharedString::from(format!("fs-spring-{id}")),
-                    SpringAnimation::new(SpringConfig::new(360., 34., 1.)).to(q),
-                    |el, v| el.w(relative(v.clamp(0., 1.))),
-                )
-                .into_any_element()
-        };
-
         row()
             .on_children_prepainted(move |r, _, _| {
                 if let Some(b) = r.first() {
@@ -677,7 +601,7 @@ impl Deck {
                     .h(px(4.))
                     .group_hover(grp_h, |s| s.h(px(6.)))
                     .relative()
-                    .child(fill)
+                    .child(div().h_full().rounded_full().bg(fill_color).w(relative(q)))
                     .child(
                         div()
                             .absolute()
@@ -688,14 +612,7 @@ impl Deck {
                             .rounded_full()
                             .bg(fill_color)
                             .opacity(0.)
-                            .group_hover(grp_k, |s| s.opacity(1.))
-                            .shadow(vec![BoxShadow {
-                                color: black().opacity(0.35),
-                                offset: point(px(0.), px(1.)),
-                                blur_radius: px(4.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }]),
+                            .group_hover(grp_k, |s| s.opacity(1.)),
                     ),
             )
             .on_mouse_down(
@@ -733,62 +650,59 @@ impl Deck {
         }
     }
 
-    /// Reference #1: Apple Music Fullscreen View
+    /// Apple Music Fullscreen View
     fn fs_apple(&self, width: f32, height: f32, ambient: Hsla, cx: &Cx) -> Div {
+        let p = paint(cx);
         let m = self.music.as_ref().unwrap();
         let song = m.current().unwrap_or(&V::Null);
-        let (bg_a, bg_b, aura) = tint_backdrop(ambient, true);
+        let (bg_a, bg_b) = backdrop_tones(ambient, p.album_tint);
         let stacked = width < 820.;
         let art_n = if stacked {
-            (height * 0.28).clamp(150., 220.)
+            ((height * 0.28).clamp(152., 216.) / 4.).round() * 4.
         } else {
-            (height * 0.46)
-                .clamp(210., 390.)
+            ((height * 0.44)
+                .clamp(208., 384.)
                 .min((width * 0.34).max(200.))
+                / 4.)
+                .round()
+                * 4.
         };
         let fav = !song["starred"].is_null() && song["starred"] != false;
 
         let art_card = div()
             .size(px(art_n))
-            .rounded(px((art_n * 0.085).clamp(6., 16.)))
-            .shadow(vec![
-                BoxShadow {
-                    color: black().opacity(0.46),
-                    offset: point(px(0.), px(22.)),
-                    blur_radius: px(48.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-                BoxShadow {
-                    color: ambient.opacity(0.24),
-                    offset: point(px(0.), px(8.)),
-                    blur_radius: px(28.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-            ])
+            .rounded(px(12.))
+            .shadow(vec![BoxShadow {
+                color: black().opacity(0.32),
+                offset: point(px(0.), px(16.)),
+                blur_radius: px(36.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .child(self.art(song, art_n, cx));
 
         let scrub_row = row()
             .w_full()
             .gap_3()
             .items_center()
-            .child(row().w(px(38.)).justify_end().child(text(
+            .child(row().w(px(40.)).justify_end().child(mono(
                 time(m.position),
-                11.,
+                12.,
                 white().opacity(0.68),
+                cx,
             )))
             .child(div().flex_1().child(self.fs_bar_themed(
                 "apple-fs-scrub",
                 false,
-                white().opacity(0.24),
+                white().opacity(0.22),
                 white().opacity(0.92),
                 cx,
             )))
-            .child(row().w(px(42.)).justify_start().child(text(
+            .child(row().w(px(44.)).justify_start().child(mono(
                 remaining_time(m.position, m.duration),
-                11.,
+                12.,
                 white().opacity(0.68),
+                cx,
             )));
 
         let transport = row()
@@ -798,7 +712,7 @@ impl Deck {
             .child(self.fs_icon_btn(
                 "apple-fs-more",
                 "ellipsis",
-                18.,
+                16.,
                 false,
                 true,
                 white(),
@@ -814,12 +728,12 @@ impl Deck {
             ))
             .child(
                 row()
-                    .gap(px(18.))
+                    .gap_4()
                     .items_center()
                     .child(self.fs_icon_btn(
                         "apple-fs-prev",
                         "skip-back",
-                        22.,
+                        20.,
                         false,
                         true,
                         white(),
@@ -830,14 +744,14 @@ impl Deck {
                     .child(
                         row()
                             .id("apple-fs-play")
-                            .size(px(46.))
+                            .size(px(44.))
                             .justify_center()
                             .rounded_full()
                             .cursor_pointer()
                             .text_color(white())
                             .hover(|s| s.bg(white().opacity(0.14)))
-                            .active(|s| s.bg(white().opacity(0.22)))
-                            .child(icon(if m.paused { "play" } else { "pause" }, 28.))
+                            .active(|s| s.bg(white().opacity(0.20)))
+                            .child(icon(if m.paused { "play" } else { "pause" }, 24.))
                             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                                 w.prevent_default();
                                 cx.stop_propagation()
@@ -847,7 +761,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "apple-fs-next",
                         "skip-forward",
-                        22.,
+                        20.,
                         false,
                         true,
                         white(),
@@ -863,7 +777,7 @@ impl Deck {
                 } else {
                     "file-text"
                 },
-                17.,
+                16.,
                 true,
                 true,
                 white(),
@@ -880,11 +794,10 @@ impl Deck {
             .w_full()
             .gap_3()
             .items_center()
-            .px_1()
             .child(
                 div()
-                    .text_color(white().opacity(0.55))
-                    .child(icon(volume_icon(m.volume), 14.)),
+                    .text_color(white().opacity(0.56))
+                    .child(icon(volume_icon(m.volume), 16.)),
             )
             .child(div().flex_1().child(self.fs_bar_themed(
                 "apple-fs-vol",
@@ -895,33 +808,32 @@ impl Deck {
             )))
             .child(
                 div()
-                    .text_color(white().opacity(0.55))
-                    .child(icon("volume-2", 14.)),
+                    .text_color(white().opacity(0.56))
+                    .child(icon("volume-2", 16.)),
             );
 
         let left_col = col()
             .w(px(art_n))
             .flex_shrink_0()
             .items_center()
-            .gap(px(14.))
+            .gap_4()
             .child(art_card)
             .child(
                 row()
                     .w_full()
-                    .mt_1()
                     .justify_between()
                     .gap_2()
                     .child(
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(bold(
+                            .child(semibold(
                                 if song.is_null() {
                                     "Выберите трек"
                                 } else {
                                     name(song)
                                 },
-                                18.,
+                                16.,
                                 white(),
                             ))
                             .child(text(
@@ -931,17 +843,17 @@ impl Deck {
                                     field(song, "artist")
                                 },
                                 14.,
-                                white().opacity(0.66),
+                                white().opacity(0.68),
                             )),
                     )
                     .when(!song.is_null() && !m.radio, |r| {
                         r.child(self.fs_icon_btn(
                             "apple-fs-like",
                             "heart",
-                            17.,
+                            16.,
                             fav,
                             true,
-                            rgb(0xff5c7a).into(),
+                            p.accent,
                             "Избранное (F)",
                             |s, _, cx| s.toggle_favorite_current(cx),
                             cx,
@@ -969,13 +881,13 @@ impl Deck {
             .child(if self.fullscreen_queue {
                 self.fs_queue_list(true, white(), cx)
             } else {
-                self.fs_lyrics_stream(0, ambient, cx)
+                self.fs_lyrics_stream(0, cx)
             });
 
         let top_bar = row()
             .id("apple-fs-top")
             .w_full()
-            .h(px(48.))
+            .h(px(52.))
             .px_4()
             .flex_shrink_0()
             .justify_between()
@@ -999,11 +911,11 @@ impl Deck {
                         cx,
                     ))
                     .when(!cfg!(target_os = "macos"), |r| {
-                        r.child(div().w(px(1.)).h(px(14.)).bg(white().opacity(0.16)).mx_1())
+                        r.child(div().w(px(1.)).h(px(16.)).bg(white().opacity(0.14)).mx_1())
                             .child(self.fs_icon_btn(
                                 "apple-fs-min",
                                 "minus",
-                                15.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1014,7 +926,7 @@ impl Deck {
                             .child(self.fs_icon_btn(
                                 "apple-fs-close",
                                 "x",
-                                15.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1030,27 +942,10 @@ impl Deck {
             .relative()
             .overflow_hidden()
             .bg(linear_gradient(
-                140.,
+                160.,
                 linear_color_stop(bg_a, 0.),
                 linear_color_stop(bg_b, 1.),
             ))
-            // Soft upper-right Apple Music atmospheric orb glow
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-140.))
-                    .right(px(-120.))
-                    .size(px(540.))
-                    .rounded_full()
-                    .bg(aura)
-                    .shadow(vec![BoxShadow {
-                        color: aura,
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(120.),
-                        spread_radius: px(40.),
-                        inset: false,
-                    }]),
-            )
             .child(top_bar)
             .child(
                 row()
@@ -1058,7 +953,7 @@ impl Deck {
                     .min_h_0()
                     .w_full()
                     .justify_center()
-                    .px(px(if width > 1080. { 68. } else { 28. }))
+                    .px(px(if width > 1080. { 64. } else { 24. }))
                     .pb_6()
                     .child(
                         div()
@@ -1066,13 +961,13 @@ impl Deck {
                             .when(stacked, |d| d.flex_col().items_center().gap_6())
                             .when(!stacked, |d| {
                                 d.flex_row().items_center().gap(px(if width > 1120. {
-                                    76.
+                                    64.
                                 } else {
-                                    42.
+                                    40.
                                 }))
                             })
                             .w_full()
-                            .max_w(px(1220.))
+                            .max_w(px(1200.))
                             .h_full()
                             .min_h_0()
                             .child(left_col)
@@ -1081,7 +976,7 @@ impl Deck {
             )
     }
 
-    /// Reference #2: Spotify Fullscreen Lyrics View
+    /// Spotify Fullscreen Lyrics View
     fn fs_spotify(&self, width: f32, _height: f32, ambient: Hsla, cx: &Cx) -> Div {
         let p = paint(cx);
         let m = self.music.as_ref().unwrap();
@@ -1092,18 +987,18 @@ impl Deck {
         } else {
             p.accent
         };
-        let (bg_a, bg_b, _) = tint_backdrop(ambient, true);
+        let (bg_a, bg_b) = backdrop_tones(ambient, p.album_tint);
         let side_w = (width * 0.24).clamp(144., 296.);
 
         let top_bar = row()
             .id("sp-fs-top")
             .w_full()
-            .h(px(48.))
+            .h(px(52.))
             .px_4()
             .flex_shrink_0()
-            .bg(rgb(0x050506).opacity(0.96))
+            .bg(rgb(0x0c0c0e))
             .border_b_1()
-            .border_color(white().opacity(0.06))
+            .border_color(white().opacity(0.08))
             .justify_between()
             .items_center()
             .window_control_area(WindowControlArea::Drag)
@@ -1112,7 +1007,7 @@ impl Deck {
                     .gap_2()
                     .items_center()
                     .child(self.logo(24.))
-                    .child(bold("Groovefold", 13., white().opacity(0.85))),
+                    .child(medium("Groovefold", 14., white().opacity(0.88))),
             )
             .child(self.fs_style_switcher(1, true, cx))
             .child(
@@ -1122,7 +1017,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "sp-fs-exit-top",
                         "minimize-2",
-                        15.,
+                        16.,
                         false,
                         true,
                         white(),
@@ -1131,11 +1026,11 @@ impl Deck {
                         cx,
                     ))
                     .when(!cfg!(target_os = "macos"), |r| {
-                        r.child(div().w(px(1.)).h(px(14.)).bg(white().opacity(0.14)).mx_1())
+                        r.child(div().w(px(1.)).h(px(16.)).bg(white().opacity(0.14)).mx_1())
                             .child(self.fs_icon_btn(
                                 "sp-fs-min",
                                 "minus",
-                                15.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1146,7 +1041,7 @@ impl Deck {
                             .child(self.fs_icon_btn(
                                 "sp-fs-close",
                                 "x",
-                                15.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1157,7 +1052,6 @@ impl Deck {
                     }),
             );
 
-        // Main colored lyrics stage with subtle top/bottom dark vignette like Screenshot #2
         let stage = col()
             .flex_1()
             .min_h_0()
@@ -1169,12 +1063,11 @@ impl Deck {
                 linear_color_stop(bg_a, 0.),
                 linear_color_stop(bg_b, 1.),
             ))
-            // Top-right floating icon row inside lyrics canvas (like Screenshot #2)
             .child(
                 row()
                     .w_full()
                     .px_6()
-                    .pt_3()
+                    .pt_4()
                     .justify_between()
                     .items_center()
                     .child(self.fs_sync_controls(true, cx))
@@ -1223,23 +1116,22 @@ impl Deck {
                     .w_full()
                     .justify_center()
                     .px(px(if width > 900. { 64. } else { 24. }))
-                    .child(col().w_full().max_w(px(780.)).h_full().min_h_0().child(
+                    .child(col().w_full().max_w(px(768.)).h_full().min_h_0().child(
                         if self.fullscreen_queue {
                             self.fs_queue_list(true, spot_accent, cx)
                         } else {
-                            self.fs_lyrics_stream(1, ambient, cx)
+                            self.fs_lyrics_stream(1, cx)
                         },
                     )),
             );
 
-        // Signature Spotify dark bottom bar (Screenshot #2)
         let bottom = row()
             .w_full()
             .px_4()
-            .py(px(10.))
+            .py_3()
             .gap_3()
             .justify_between()
-            .bg(rgb(0x050506).opacity(0.98))
+            .bg(rgb(0x0c0c0e))
             .border_t_1()
             .border_color(white().opacity(0.08))
             .items_center()
@@ -1249,12 +1141,12 @@ impl Deck {
                     .min_w_0()
                     .gap_3()
                     .items_center()
-                    .child(self.art(song, 46., cx))
+                    .child(self.art(song, 44., cx))
                     .child(
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(bold(
+                            .child(medium(
                                 if song.is_null() {
                                     "Выберите трек"
                                 } else {
@@ -1269,7 +1161,7 @@ impl Deck {
                                 } else {
                                     field(song, "artist")
                                 },
-                                11.,
+                                12.,
                                 white().opacity(0.64),
                             )),
                     )
@@ -1277,7 +1169,7 @@ impl Deck {
                         r.child(self.fs_icon_btn(
                             "sp-fs-like",
                             "heart",
-                            15.,
+                            16.,
                             fav,
                             true,
                             spot_accent,
@@ -1292,15 +1184,15 @@ impl Deck {
                     .flex_1()
                     .max_w(px(560.))
                     .items_center()
-                    .gap(px(4.))
+                    .gap_1()
                     .child(
                         row()
-                            .gap_3()
+                            .gap_2()
                             .items_center()
                             .child(self.fs_icon_btn(
                                 "sp-fs-shuf",
                                 "shuffle",
-                                15.,
+                                16.,
                                 m.shuffle,
                                 true,
                                 spot_accent,
@@ -1314,7 +1206,7 @@ impl Deck {
                             .child(self.fs_icon_btn(
                                 "sp-fs-prev",
                                 "skip-back",
-                                17.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1325,12 +1217,12 @@ impl Deck {
                             .child(
                                 row()
                                     .id("sp-fs-play")
-                                    .size(px(34.))
+                                    .size(px(36.))
                                     .justify_center()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(white())
-                                    .text_color(rgb(0x09090b))
+                                    .text_color(rgb(0x0c0c0e))
                                     .hover(|s| s.bg(white().opacity(0.9)))
                                     .child(icon(if m.paused { "play" } else { "pause" }, 16.))
                                     .on_mouse_down(MouseButton::Left, |_, w, cx| {
@@ -1342,7 +1234,7 @@ impl Deck {
                             .child(self.fs_icon_btn(
                                 "sp-fs-next",
                                 "skip-forward",
-                                17.,
+                                16.,
                                 false,
                                 true,
                                 white(),
@@ -1353,7 +1245,7 @@ impl Deck {
                             .child(self.fs_icon_btn(
                                 "sp-fs-rep",
                                 if m.repeat == 2 { "repeat-1" } else { "repeat" },
-                                15.,
+                                16.,
                                 m.repeat != 0,
                                 true,
                                 spot_accent,
@@ -1370,10 +1262,11 @@ impl Deck {
                             .w_full()
                             .gap_2()
                             .items_center()
-                            .child(row().w(px(36.)).justify_end().child(text(
+                            .child(row().w(px(40.)).justify_end().child(mono(
                                 time(m.position),
-                                11.,
-                                white().opacity(0.62),
+                                12.,
+                                white().opacity(0.64),
+                                cx,
                             )))
                             .child(div().flex_1().child(self.fs_bar_themed(
                                 "sp-fs-scrub",
@@ -1382,10 +1275,11 @@ impl Deck {
                                 white(),
                                 cx,
                             )))
-                            .child(row().w(px(40.)).justify_start().child(text(
+                            .child(row().w(px(44.)).justify_start().child(mono(
                                 remaining_time(m.position, m.duration),
-                                11.,
-                                white().opacity(0.62),
+                                12.,
+                                white().opacity(0.64),
+                                cx,
                             ))),
                     ),
             )
@@ -1398,7 +1292,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "sp-fs-lyr",
                         "file-text",
-                        15.,
+                        16.,
                         !self.fullscreen_queue,
                         true,
                         spot_accent,
@@ -1409,7 +1303,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "sp-fs-q",
                         "list-music",
-                        15.,
+                        16.,
                         self.fullscreen_queue,
                         true,
                         spot_accent,
@@ -1420,7 +1314,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "sp-fs-mute",
                         volume_icon(m.volume),
-                        15.,
+                        16.,
                         false,
                         true,
                         white(),
@@ -1429,7 +1323,7 @@ impl Deck {
                         cx,
                     ))
                     .when(width >= 720., |r| {
-                        r.child(div().w(px(84.)).child(self.fs_bar_themed(
+                        r.child(div().w(px(80.)).child(self.fs_bar_themed(
                             "sp-fs-vol",
                             true,
                             white().opacity(0.22),
@@ -1440,7 +1334,7 @@ impl Deck {
                     .child(self.fs_icon_btn(
                         "sp-fs-exit",
                         "minimize-2",
-                        15.,
+                        16.,
                         false,
                         true,
                         white(),
@@ -1453,31 +1347,33 @@ impl Deck {
         col().size_full().child(top_bar).child(stage).child(bottom)
     }
 
-    /// Creative Orbit Frosted Glass + Spinning Vinyl Fullscreen Showcase (r/unixporn!)
+    /// Orbit Fullscreen View with crisp flat translucent islands and vinyl sleeve.
     fn fs_orbit(&self, width: f32, height: f32, ambient: Hsla, p: skin::Paint, cx: &Cx) -> Div {
         let m = self.music.as_ref().unwrap();
         let song = m.current().unwrap_or(&V::Null);
         let playing = m.active && !m.paused;
         let fav = !song["starred"].is_null() && song["starred"] != false;
         let stacked = width < 860.;
-        let left_w = (width * 0.40).clamp(320., 470.);
+        let left_w = ((width * 0.40).clamp(320., 464.) / 4.).round() * 4.;
         let art_n = if stacked {
-            (height * 0.22).clamp(128., 176.)
+            ((height * 0.22).clamp(128., 176.) / 4.).round() * 4.
         } else {
-            let max_for_card = ((left_w - 48.) / 1.40).max(140.);
-            (height * 0.34)
-                .clamp(168., 264.)
+            let max_for_card = ((left_w - 48.) / 1.40).max(144.);
+            ((height * 0.34)
+                .clamp(168., 256.)
                 .min((width * 0.24).max(168.))
                 .min(max_for_card)
+                / 4.)
+                .round()
+                * 4.
         };
         let badge = format_badge(song, m.radio);
 
-        // Floating glass header pill (exact 12px outer rhythm matching Orbit islands!)
-        let header = glass_island(
+        let header = island(
             row()
                 .mx_3()
                 .mt_3()
-                .h(px(44.))
+                .h(px(48.))
                 .px_4()
                 .flex_shrink_0()
                 .justify_between()
@@ -1485,24 +1381,12 @@ impl Deck {
                 .window_control_area(WindowControlArea::Drag)
                 .child(
                     row()
-                        .gap_2()
+                        .gap_3()
                         .items_center()
-                        .child(self.logo(22.))
-                        .child(bold("Orbit Stage", 13., p.fg))
+                        .child(self.logo(24.))
+                        .child(medium("Groovefold", 14., p.fg))
                         .when(!badge.is_empty(), |r| {
-                            r.child(
-                                div()
-                                    .px(px(8.))
-                                    .py(px(2.))
-                                    .rounded_full()
-                                    .bg(ambient.opacity(0.16))
-                                    .border_1()
-                                    .border_color(ambient.opacity(0.30))
-                                    .text_size(px(10.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(ambient)
-                                    .child(badge.clone()),
-                            )
+                            r.child(mono(badge.clone(), 12., p.muted, cx))
                         }),
                 )
                 .child(
@@ -1513,23 +1397,23 @@ impl Deck {
                         .child(self.fs_icon_btn(
                             "orb-fs-exit",
                             "minimize-2",
-                            15.,
+                            16.,
                             false,
                             false,
-                            ambient,
+                            p.accent,
                             "Выйти (Esc)",
                             |s, w, cx| s.toggle_fullscreen(w, cx),
                             cx,
                         ))
                         .when(!cfg!(target_os = "macos"), |r| {
-                            r.child(div().w(px(1.)).h(px(14.)).bg(p.line).mx_1())
+                            r.child(div().w(px(1.)).h(px(16.)).bg(p.line).mx_1())
                                 .child(self.fs_icon_btn(
                                     "orb-fs-min",
                                     "minus",
-                                    14.,
+                                    16.,
                                     false,
                                     false,
-                                    ambient,
+                                    p.accent,
                                     "Свернуть",
                                     |_, w, _| w.minimize_window(),
                                     cx,
@@ -1537,10 +1421,10 @@ impl Deck {
                                 .child(self.fs_icon_btn(
                                     "orb-fs-close",
                                     "x",
-                                    14.,
+                                    16.,
                                     false,
                                     false,
-                                    ambient,
+                                    p.accent,
                                     "Закрыть",
                                     |_, w, _| w.remove_window(),
                                     cx,
@@ -1548,10 +1432,9 @@ impl Deck {
                         }),
                 ),
             p,
-            14.,
+            16.,
         );
 
-        // Vinyl disc peeking from behind cover art, with rotating SVG label when playing!
         let disc_n = art_n - 12.;
         let mut vinyl = row()
             .absolute()
@@ -1560,37 +1443,30 @@ impl Deck {
             .size(px(disc_n))
             .justify_center()
             .rounded_full()
-            .bg(rgb(0x0b0c12))
+            .bg(rgb(0x0c0c0f))
             .border_1()
-            .border_color(white().opacity(0.16))
-            .shadow(vec![BoxShadow {
-                color: black().opacity(0.42),
-                offset: point(px(6.), px(10.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }]);
-        for i in 0..10 {
-            let ring = disc_n - 16. - i as f32 * 14.;
-            if ring > disc_n * 0.36 {
+            .border_color(white().opacity(0.10));
+        for i in 0..5 {
+            let ring = disc_n - 20. - i as f32 * 22.;
+            if ring > disc_n * 0.40 {
                 vinyl = vinyl.child(
                     div()
                         .absolute()
                         .size(px(ring))
                         .rounded_full()
                         .border_1()
-                        .border_color(white().opacity(if i % 3 == 0 { 0.14 } else { 0.06 })),
+                        .border_color(white().opacity(if i % 2 == 0 { 0.08 } else { 0.04 })),
                 );
             }
         }
         let disc_icon = svg()
             .path("icons/disc-3.svg")
-            .size(px(disc_n * 0.34))
-            .text_color(p.on.opacity(0.85));
+            .size(px((disc_n * 0.28).round()))
+            .text_color(p.on.opacity(0.84));
         let disc_center = if playing && !self.reduce_motion() {
             disc_icon
                 .with_timed_transformation(TimedTransformation::rotation(
-                    Duration::from_millis(4200),
+                    Duration::from_millis(4800),
                     Transformation::default(),
                 ))
                 .into_any_element()
@@ -1599,15 +1475,15 @@ impl Deck {
         };
         vinyl = vinyl.child(
             row()
-                .size(px(disc_n * 0.36))
+                .size(px((disc_n * 0.36).round()))
                 .rounded_full()
-                .bg(ambient)
+                .bg(p.accent)
                 .justify_center()
                 .child(disc_center),
         );
 
         let sleeve = row()
-            .w(px(art_n + disc_n * 0.38))
+            .w(px(art_n + (disc_n * 0.36).round()))
             .h(px(art_n))
             .relative()
             .items_center()
@@ -1616,28 +1492,20 @@ impl Deck {
                 div()
                     .relative()
                     .size(px(art_n))
-                    .rounded(px((art_n * 0.085).clamp(6., 16.)))
-                    .shadow(vec![
-                        BoxShadow {
-                            color: black().opacity(0.38),
-                            offset: point(px(0.), px(14.)),
-                            blur_radius: px(32.),
+                    .rounded(px(12.))
+                    .when(!p.dark, |d| {
+                        d.shadow(vec![BoxShadow {
+                            color: black().opacity(0.10),
+                            offset: point(px(0.), px(8.)),
+                            blur_radius: px(20.),
                             spread_radius: px(0.),
                             inset: false,
-                        },
-                        BoxShadow {
-                            color: ambient.opacity(if p.glow { 0.28 } else { 0.0 }),
-                            offset: point(px(0.), px(4.)),
-                            blur_radius: px(28.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        },
-                    ])
+                        }])
+                    })
                     .child(self.art(song, art_n, cx)),
             );
 
-        // Left Orbit Glass Showcase Island
-        let left_island = glass_island(
+        let left_island = island(
             col()
                 .when(!stacked, |c| c.w(px(left_w)).h_full())
                 .when(stacked, |c| c.w_full())
@@ -1646,32 +1514,12 @@ impl Deck {
                 .items_center()
                 .p(px(if stacked { 16. } else { 24. }))
                 .gap_4()
-                .relative()
-                .overflow_hidden()
-                .when(p.glow, |c| {
-                    c.child(
-                        div()
-                            .absolute()
-                            .top(px(-80.))
-                            .left(px(-60.))
-                            .size(px(280.))
-                            .rounded_full()
-                            .bg(ambient.opacity(0.16))
-                            .shadow(vec![BoxShadow {
-                                color: ambient.opacity(0.24),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(90.),
-                                spread_radius: px(20.),
-                                inset: false,
-                            }]),
-                    )
-                })
                 .child(sleeve)
                 .child(
                     col()
                         .w_full()
                         .items_center()
-                        .gap(px(5.))
+                        .gap_1()
                         .mt_2()
                         .child(
                             row()
@@ -1680,27 +1528,27 @@ impl Deck {
                                 .child(equalizer(
                                     "orb-fs-eq",
                                     playing,
-                                    ambient,
+                                    p.accent,
                                     self.reduce_motion(),
                                 ))
-                                .child(bold(
+                                .child(text(
                                     if m.radio {
-                                        "ПРЯМОЙ ЭФИР"
+                                        "Прямой эфир"
                                     } else if playing {
-                                        "СЕЙЧАС ИГРАЕТ"
+                                        "Сейчас играет"
                                     } else {
-                                        "НА ПАУЗЕ"
+                                        "На паузе"
                                     },
-                                    10.,
-                                    ambient,
+                                    12.,
+                                    p.dim,
                                 )),
                         )
                         .child(
                             div()
                                 .w_full()
                                 .text_center()
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.fg)
                                 .truncate()
                                 .child(if song.is_null() {
@@ -1719,11 +1567,7 @@ impl Deck {
                                 .child(if m.radio {
                                     "Интернет-радио".to_string()
                                 } else if !field(song, "album").is_empty() {
-                                    format!(
-                                        "{}  ·  {}",
-                                        field(song, "artist"),
-                                        field(song, "album")
-                                    )
+                                    format!("{} · {}", field(song, "artist"), field(song, "album"))
                                 } else {
                                     field(song, "artist").to_owned()
                                 }),
@@ -1740,7 +1584,7 @@ impl Deck {
                                 16.,
                                 fav,
                                 false,
-                                ambient,
+                                p.accent,
                                 "Избранное (F)",
                                 |s, _, cx| s.toggle_favorite_current(cx),
                                 cx,
@@ -1752,7 +1596,7 @@ impl Deck {
                             16.,
                             m.shuffle,
                             false,
-                            ambient,
+                            p.accent,
                             "Перемешать (S)",
                             |s, _, _| {
                                 let m = s.music.as_mut().unwrap();
@@ -1766,7 +1610,7 @@ impl Deck {
                             16.,
                             m.repeat != 0,
                             false,
-                            ambient,
+                            p.accent,
                             "Повтор (R)",
                             |s, _, _| {
                                 let m = s.music.as_mut().unwrap();
@@ -1780,7 +1624,7 @@ impl Deck {
                             16.,
                             false,
                             false,
-                            ambient,
+                            p.accent,
                             "О треке",
                             |s, w, cx| {
                                 if let Some(cur) =
@@ -1798,9 +1642,8 @@ impl Deck {
             16.,
         );
 
-        // Right Orbit Frosted Glass Lyrics / Queue Island
         let right_island =
-            glass_island(
+            island(
                 col()
                     .flex_1()
                     .min_w_0()
@@ -1819,10 +1662,12 @@ impl Deck {
                             .gap_2()
                             .child(
                                 row()
-                                    .p(px(3.))
-                                    .gap(px(2.))
-                                    .rounded(px(10.))
-                                    .bg(p.card.opacity(0.6))
+                                    .p_1()
+                                    .gap_1()
+                                    .rounded(px(12.))
+                                    .bg(p.card)
+                                    .border_1()
+                                    .border_color(p.line)
                                     .child(
                                         btn(
                                             cx,
@@ -1852,22 +1697,21 @@ impl Deck {
                     )
                     .child(col().flex_1().min_h_0().w_full().px_4().child(
                         if self.fullscreen_queue {
-                            self.fs_queue_list(false, ambient, cx)
+                            self.fs_queue_list(false, p.accent, cx)
                         } else {
-                            self.fs_lyrics_stream(2, ambient, cx)
+                            self.fs_lyrics_stream(2, cx)
                         },
                     )),
                 p,
                 16.,
             );
 
-        // Bottom Orbit Floating Glass Control Dock
-        let dock = glass_island(
+        let dock = island(
             row()
                 .mx_3()
                 .mb_3()
                 .px_5()
-                .py(px(10.))
+                .py_3()
                 .gap_4()
                 .items_center()
                 .child(self.controls(width < 760., cx))
@@ -1877,35 +1721,41 @@ impl Deck {
                         .min_w_0()
                         .gap_2()
                         .items_center()
-                        .child(row().w(px(38.)).justify_end().child(text(
+                        .child(row().w(px(40.)).justify_end().child(mono(
                             time(m.position),
-                            11.,
-                            p.dim,
+                            12.,
+                            p.muted,
+                            cx,
                         )))
                         .child(div().flex_1().child(self.bar(false, cx)))
-                        .child(row().w(px(42.)).justify_start().child(text(
+                        .child(row().w(px(44.)).justify_start().child(mono(
                             remaining_time(m.position, m.duration),
-                            11.,
-                            p.dim,
+                            12.,
+                            p.muted,
+                            cx,
                         ))),
                 )
                 .child(self.volume(cx)),
             p,
-            14.,
+            16.,
         );
+
+        let orbit_bg = if p.album_tint && !p.transparent {
+            let (bg_a, bg_b) = backdrop_tones(ambient, true);
+            div().size_full().bg(linear_gradient(
+                160.,
+                linear_color_stop(bg_a, 0.),
+                linear_color_stop(bg_b, 1.),
+            ))
+        } else {
+            div().size_full().bg(p.base)
+        };
 
         col()
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(p.base)
-            .when(p.glow, |c| {
-                c.bg(linear_gradient(
-                    135.,
-                    linear_color_stop(hsla(ambient.h, ambient.s.min(0.65), p.base.l, p.base.a), 0.),
-                    linear_color_stop(p.base, 1.),
-                ))
-            })
+            .child(orbit_bg.absolute().inset_0())
             .text_color(p.fg)
             .child(header)
             .child(

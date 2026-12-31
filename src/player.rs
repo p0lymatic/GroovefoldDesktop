@@ -336,11 +336,32 @@ impl Deck {
         if p.sync_at.is_some_and(|t| t.elapsed().as_millis() > 1500) {
             p.sync_at = None;
             if self.prefs["sync"] == true && !p.queue.is_empty() && !p.radio {
-                let data = json!({"ids":p.queue.iter().map(|v|&v["id"]).collect::<Vec<_>>(),"current":p.index,"position":(p.position*1000.) as u64});
+                let ids = p.queue.iter().map(|v| v["id"].clone()).collect::<Vec<_>>();
+                let current_idx = p.index;
+                let current_id = p
+                    .current()
+                    .map(|v| field(v, "id").to_owned())
+                    .unwrap_or_default();
+                let pos_ms = (p.position * 1000.) as u64;
                 let api = self.api.clone().unwrap();
                 work(
                     cx,
-                    move || api.native("PUT", "queue", Some(data)),
+                    move || {
+                        if api.has_native() {
+                            api.native(
+                                "PUT",
+                                "queue",
+                                Some(
+                                    json!({"ids": ids, "current": current_idx, "position": pos_ms}),
+                                ),
+                            )
+                        } else {
+                            api.request(
+                                "savePlayQueue",
+                                Some(json!({"id": ids, "current": current_id, "position": pos_ms})),
+                            )
+                        }
+                    },
                     |s, r, _| {
                         if let Err(e) = r {
                             s.message = e

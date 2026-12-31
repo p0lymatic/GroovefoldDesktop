@@ -6,12 +6,12 @@ use player::QUALITY;
 fn section(p: skin::Paint) -> Div {
     col()
         .w_full()
-        .gap(px(10.))
+        .gap_3()
         .p_3()
         .rounded(px(12.))
-        .bg(p.card.opacity(if p.transparent { 0.46 } else { 0.58 }))
+        .bg(p.card)
         .border_1()
-        .border_color(if p.transparent { p.glass_edge } else { p.line })
+        .border_color(p.line)
 }
 
 fn meta_label(key: &str) -> &'static str {
@@ -47,6 +47,13 @@ fn meta_value(key: &str, v: &V) -> String {
     }
 }
 
+fn meta_is_numeric(key: &str) -> bool {
+    matches!(
+        key,
+        "year" | "suffix" | "bitRate" | "sampleRate" | "bitDepth" | "channels" | "playCount"
+    )
+}
+
 impl Deck {
     pub fn panel(&mut self, k: &str, _: &mut Window, cx: &mut Cx) {
         self.drawer = k.into();
@@ -74,16 +81,16 @@ impl Deck {
             .justify_between()
             .gap_3()
             .px_2()
-            .py(px(6.))
-            .rounded(px(9.))
+            .py_2()
+            .rounded(px(8.))
             .cursor_pointer()
-            .hover(move |s| s.bg(p.fg.opacity(if p.dark { 0.06 } else { 0.05 })))
+            .hover(move |s| s.bg(p.raised))
             .child(
                 row()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(10.))
-                    .text_color(if on { p.accent } else { p.dim })
+                    .gap_3()
+                    .text_color(p.dim)
                     .child(icon(glyph, 16.))
                     .child(
                         col()
@@ -91,16 +98,11 @@ impl Deck {
                             .min_w_0()
                             .child(text(label.to_owned(), 13., p.fg))
                             .when(!sub.is_empty(), |c| {
-                                c.child(text(sub.to_owned(), 11., p.dim))
+                                c.child(text(sub.to_owned(), 12., p.dim))
                             }),
                     ),
             )
-            .child(toggle_switch(
-                SharedString::from(format!("sw-{id}")),
-                on,
-                p,
-                self.reduce_motion(),
-            ))
+            .child(toggle_switch(on, p))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 w.prevent_default();
                 cx.stop_propagation()
@@ -126,34 +128,29 @@ impl Deck {
         row()
             .id(id)
             .w_full()
-            .h(px(34.))
+            .h(px(36.))
             .px_2()
-            .gap(px(10.))
+            .gap_2()
             .justify_between()
-            .rounded(px(9.))
+            .rounded(px(8.))
             .cursor_pointer()
-            .text_color(if chosen { p.accent } else { p.fg })
             .bg(if chosen {
-                p.accent.opacity(0.13)
+                p.raised
             } else {
                 transparent_black()
             })
-            .hover(move |s| s.bg(p.fg.opacity(if p.dark { 0.07 } else { 0.05 })))
+            .hover(move |s| s.bg(p.raised))
             .child(
                 row()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(10.))
+                    .gap_3()
                     .text_color(if chosen { p.accent } else { p.dim })
-                    .child(icon(glyph, 15.))
-                    .child(text(
-                        label.to_owned(),
-                        13.,
-                        if chosen { p.accent } else { p.fg },
-                    )),
+                    .child(icon(glyph, 16.))
+                    .child(text(label.to_owned(), 13., p.fg)),
             )
             .when(!trailing.is_empty(), |r| {
-                r.child(div().text_color(p.dim).child(icon(trailing, 14.)))
+                r.child(div().text_color(p.muted).child(icon(trailing, 16.)))
             })
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 w.prevent_default();
@@ -169,7 +166,7 @@ impl Deck {
     fn opacity_slider(&self, cx: &Cx) -> impl IntoElement {
         let p = paint(cx);
         let cur = self.opacity();
-        let norm = ((cur - 0.35) / (0.98 - 0.35)).clamp(0., 1.);
+        let norm = ((cur - 0.40) / (0.98 - 0.40)).clamp(0., 1.);
         let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let capture = bounds.clone();
         let b_down = bounds.clone();
@@ -182,32 +179,12 @@ impl Deck {
                     return;
                 }
                 let frac = ((f32::from(x - b.origin.x)) / bw).clamp(0., 1.);
-                let val = ((0.35 + frac * (0.98 - 0.35)) * 100.0).round() / 100.0;
+                let val = ((0.40 + frac * (0.98 - 0.40)) * 100.0).round() / 100.0;
                 s.prefs["opacity"] = json!(val);
                 s.persist();
                 s.restyle(w, cx);
                 cx.notify();
             };
-
-        let fill = if self.reduce_motion() {
-            div()
-                .h_full()
-                .rounded_full()
-                .bg(p.accent)
-                .w(relative(norm))
-                .into_any_element()
-        } else {
-            div()
-                .h_full()
-                .rounded_full()
-                .bg(p.accent)
-                .with_spring(
-                    "orbit-opacity-spring",
-                    SpringAnimation::new(SpringConfig::new(360., 34., 1.)).to(norm),
-                    |el, v| el.w(relative(v.clamp(0., 1.))),
-                )
-                .into_any_element()
-        };
 
         row()
             .on_children_prepainted(move |r, _, _| {
@@ -217,28 +194,27 @@ impl Deck {
             })
             .id("orbit-opacity-slider")
             .w_full()
-            .h(px(18.))
+            .h(px(16.))
             .cursor_pointer()
             .child(
                 div()
                     .w_full()
-                    .h(px(6.))
+                    .h(px(4.))
                     .rounded_full()
                     .bg(p.fg.opacity(0.14))
                     .relative()
-                    .child(fill)
+                    .child(div().h_full().rounded_full().bg(p.accent).w(relative(norm)))
                     .child(
                         div()
                             .absolute()
                             .top(px(-4.))
                             .left(relative(norm))
-                            .ml(px(-7.))
-                            .size(px(14.))
+                            .ml(px(-6.))
+                            .size(px(12.))
                             .rounded_full()
                             .bg(p.fg)
                             .border_2()
-                            .border_color(p.accent)
-                            .shadow_xs(),
+                            .border_color(p.accent),
                     ),
             )
             .on_mouse_down(
@@ -263,10 +239,10 @@ impl Deck {
         // 1. Layout switcher
         let mut layouts = row()
             .w_full()
-            .p(px(3.))
-            .gap(px(3.))
-            .rounded(px(10.))
-            .bg(p.base.opacity(if p.transparent { 0.48 } else { 0.72 }))
+            .p_1()
+            .gap_1()
+            .rounded(px(12.))
+            .bg(p.base)
             .border_1()
             .border_color(p.line);
         for (i, &label) in LAYOUTS.iter().enumerate() {
@@ -280,7 +256,7 @@ impl Deck {
                     s.restyle(w, cx);
                     s.persist()
                 })
-                .h(px(30.))
+                .h(px(32.))
                 .text_size(px(12.))
                 .flex_1()
                 .px_1(),
@@ -288,44 +264,35 @@ impl Deck {
         }
         out = out.child(
             section(p)
-                .child(bold("Раскладка", 13., p.fg))
+                .child(medium("Раскладка", 13., p.fg))
                 .child(layouts),
         );
 
-        // 2. Orbit Transparency & Frosted Glass card (only in Orbit)
+        // 2. Orbit translucency controls (only in Orbit)
         if self.layout() == 2 {
             let transparent = self.transparent();
             let frost = self.frost();
             let pct = (self.opacity() * 100.0).round() as u32;
+            let status = if !transparent {
+                "Выкл"
+            } else if frost {
+                "Размытие"
+            } else {
+                "Чистая"
+            };
             let mut glass_sec = section(p)
                 .child(
                     row()
                         .justify_between()
-                        .child(bold("Прозрачность Orbit", 13., p.fg))
-                        .child(
-                            div()
-                                .px(px(7.))
-                                .py(px(2.))
-                                .rounded_full()
-                                .bg(p.accent.opacity(if transparent { 0.16 } else { 0.08 }))
-                                .text_size(px(10.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if transparent { p.accent } else { p.dim })
-                                .child(if !transparent {
-                                    "Выкл"
-                                } else if frost {
-                                    "Стекло"
-                                } else {
-                                    "Чистая"
-                                }),
-                        ),
+                        .child(medium("Прозрачность", 13., p.fg))
+                        .child(mono(status, 12., p.muted, cx)),
                 )
                 .child(self.toggle_row(
                     cx,
                     "orbit-transparent",
                     "eye",
                     "Прозрачный фон",
-                    "Полупрозрачное окно и парящие панели",
+                    "Полупрозрачное окно и панели",
                     transparent,
                     |s, w, cx| {
                         s.prefs["transparent"] = json!(!s.transparent());
@@ -335,8 +302,8 @@ impl Deck {
                 ));
 
             if transparent {
-                let mut presets = row().w_full().gap(px(4.));
-                for (i, percent) in [50, 68, 80, 92].into_iter().enumerate() {
+                let mut presets = row().w_full().gap_1();
+                for (i, percent) in [56, 72, 84, 92].into_iter().enumerate() {
                     let selected = pct.abs_diff(percent) <= 2;
                     presets = presets.child(
                         btn(
@@ -351,24 +318,25 @@ impl Deck {
                                 s.restyle(w, cx)
                             },
                         )
-                        .h(px(26.))
+                        .h(px(28.))
                         .px_1()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
+                        .font_family(Theme::global(cx).mono_font_family.clone())
                         .flex_1(),
                     )
                 }
 
                 let sub_controls = col()
-                    .gap(px(8.))
-                    .pt_1()
+                    .gap_2()
+                    .pt_2()
                     .border_t_1()
                     .border_color(p.line)
                     .child(self.toggle_row(
                         cx,
                         "orbit-frost",
                         "sliders-horizontal",
-                        "Матовое стекло",
-                        "Размытие композитора и стеклянные грани",
+                        "Размытие композитора",
+                        "Размытие фона средствами системы",
                         frost,
                         |s, w, cx| {
                             s.prefs["frost"] = json!(!s.frost());
@@ -378,29 +346,29 @@ impl Deck {
                     ))
                     .child(
                         col()
-                            .gap(px(6.))
+                            .gap_2()
                             .px_2()
                             .child(
                                 row()
                                     .justify_between()
                                     .child(text("Плотность фона", 12., p.dim))
-                                    .child(bold(format!("{pct}%"), 12., p.accent)),
+                                    .child(mono(format!("{pct}%"), 12., p.fg, cx)),
                             )
                             .child(self.opacity_slider(cx))
                             .child(presets),
                     );
-                glass_sec = glass_sec.child(self.enter("orbit-glass-opts", sub_controls, (0., 6.)));
+                glass_sec = glass_sec.child(sub_controls);
             }
-            out = out.child(self.enter("orbit-glass-card", glass_sec, (0., 6.)));
+            out = out.child(glass_sec);
         }
 
-        // 3. Fullscreen View style override + OS fullscreen toggle
+        // 3. Fullscreen view style
         let mut fs_pills = row()
             .w_full()
-            .p(px(3.))
-            .gap(px(3.))
-            .rounded(px(10.))
-            .bg(p.base.opacity(if p.transparent { 0.48 } else { 0.72 }))
+            .p_1()
+            .gap_1()
+            .rounded(px(12.))
+            .bg(p.base)
             .border_1()
             .border_color(p.line);
         for (i, label) in FS_STYLES.iter().enumerate() {
@@ -421,23 +389,23 @@ impl Deck {
                         s.persist();
                     },
                 )
-                .h(px(28.))
-                .text_size(px(11.))
+                .h(px(32.))
+                .text_size(px(12.))
                 .flex_1()
                 .px_1(),
             );
         }
         out = out.child(
             section(p)
-                .child(bold("Полноэкранный режим", 13., p.fg))
-                .child(text("Стиль экрана (оверрайд для любой темы)", 11., p.dim))
+                .child(medium("Полноэкранный режим", 13., p.fg))
+                .child(text("Стиль экрана", 12., p.dim))
                 .child(fs_pills)
                 .child(self.toggle_row(
                     cx,
                     "fs-window-toggle",
                     "maximize-2",
-                    "Разворачивать окно",
-                    "Системный fullscreen при открытии (V / F11)",
+                    "На весь экран при открытии",
+                    "Разворачивать окно по клавише V или F11",
                     self.fs_window(),
                     |s, _, _| {
                         s.prefs["fs_window"] = json!(!s.fs_window());
@@ -446,58 +414,45 @@ impl Deck {
                 )),
         );
 
-        // 4. Color schemes (18 palettes = 9 perfectly symmetrical 2-column rows)
-        let mut scheme_rows = col().w_full().gap(px(8.));
+        // 4. Color schemes (18 palettes in 9 two-column rows)
+        let mut scheme_rows = col().w_full().gap_2();
         for (row_idx, pair) in COLORS.chunks(2).enumerate() {
-            let mut r = row().w_full().gap(px(8.));
+            let mut r = row().w_full().gap_2();
             for (col_idx, (name, _)) in pair.iter().enumerate() {
                 let i = row_idx * 2 + col_idx;
                 let active = i == self.scheme() && self.prefs["custom"].is_null();
                 let c = skin::palette(i, self.light);
-                let mut dots = row().gap(px(4.));
+                let mut dots = row().gap_1();
                 for color in [c[0], c[2], c[5], c[3]] {
                     dots = dots.child(
                         div()
-                            .size(px(11.))
+                            .size(px(12.))
                             .rounded_full()
                             .bg(rgb(color))
                             .border_1()
-                            .border_color(white().opacity(0.18)),
+                            .border_color(p.line),
                     )
                 }
                 let tile = col()
                     .id(("color", i))
                     .flex_1()
                     .min_w_0()
-                    .gap(px(6.))
-                    .p(px(9.))
-                    .rounded(px(10.))
+                    .gap_2()
+                    .p_2()
+                    .rounded(px(8.))
                     .cursor_pointer()
-                    .bg(p.base.opacity(if p.transparent { 0.45 } else { 0.65 }))
+                    .bg(if active { p.raised } else { p.base })
                     .border_1()
                     .border_color(if active { p.accent } else { p.line })
-                    .when(active && p.glow, |d| {
-                        d.shadow(vec![BoxShadow {
-                            color: p.accent.opacity(0.24),
-                            offset: point(px(0.), px(2.)),
-                            blur_radius: px(10.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                    })
                     .hover(move |s| s.border_color(p.accent))
                     .child(
                         row()
                             .justify_between()
-                            .h(px(14.))
+                            .h(px(16.))
                             .child(dots)
-                            .when(active, |r| r.text_color(p.accent).child(icon("check", 14.))),
+                            .when(active, |r| r.text_color(p.accent).child(icon("check", 16.))),
                     )
-                    .child(text(
-                        *name,
-                        12.,
-                        if active { p.fg } else { p.fg.opacity(0.88) },
-                    ))
+                    .child(text(*name, 12., if active { p.fg } else { p.dim }))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.prefs["scheme"] = json!(i);
                         s.prefs["explicit"] = json!(true);
@@ -513,7 +468,7 @@ impl Deck {
 
         out = out.child(
             section(p)
-                .child(bold("Цветовая схема", 13., p.fg))
+                .child(medium("Цветовая схема", 13., p.fg))
                 .child(scheme_rows)
                 .child(
                     row()
@@ -535,7 +490,9 @@ impl Deck {
                                 },
                             )
                             .flex_1()
-                            .bg(p.base.opacity(0.45))
+                            .bg(p.base)
+                            .border_1()
+                            .border_color(p.line)
                             .text_size(px(12.)),
                         )
                         .child(
@@ -559,7 +516,9 @@ impl Deck {
                                 },
                             )
                             .flex_1()
-                            .bg(p.base.opacity(0.45))
+                            .bg(p.base)
+                            .border_1()
+                            .border_color(p.line)
                             .text_size(px(12.)),
                         ),
                 ),
@@ -568,7 +527,7 @@ impl Deck {
         // 5. Interface & Lyrics toggles
         out = out.child(
             section(p)
-                .child(bold("Интерфейс и тексты", 13., p.fg))
+                .child(medium("Интерфейс и тексты", 13., p.fg))
                 .child(self.toggle_row(
                     cx,
                     "compact",
@@ -583,13 +542,15 @@ impl Deck {
                 ))
                 .child(self.toggle_row(
                     cx,
-                    "ambient-glow",
+                    "album-tint",
                     "sun",
-                    "Подсветка обложки",
-                    "Свечение и оттенок от обложки трека",
-                    self.glow(),
+                    "Оттенок обложки",
+                    "Фон полноэкранного плеера в тон обложки",
+                    self.album_tint(),
                     |s, w, cx| {
-                        s.prefs["glow"] = json!(!s.glow());
+                        let next = !s.album_tint();
+                        s.prefs["album_tint"] = json!(next);
+                        s.prefs["glow"] = json!(next);
                         s.persist();
                         s.restyle(w, cx);
                     },
@@ -599,7 +560,7 @@ impl Deck {
                     "online-lyrics",
                     "globe",
                     "Онлайн-поиск текстов",
-                    "Фоллбек на LRCLIB, NetEase и lyrics.ovh",
+                    "Резервный поиск в LRCLIB, NetEase и lyrics.ovh",
                     self.online_lyrics(),
                     |s, _, _| {
                         s.prefs["online_lyrics"] = json!(!s.online_lyrics());
@@ -623,7 +584,7 @@ impl Deck {
 
         // 6. Playback & Account
         if self.api.is_some() {
-            let mut q = div().flex().flex_wrap().gap(px(5.));
+            let mut q = div().flex().flex_wrap().gap_1();
             for (i, (name, _)) in QUALITY.iter().enumerate() {
                 q = q.child(
                     btn(
@@ -638,19 +599,19 @@ impl Deck {
                         },
                     )
                     .h(px(28.))
-                    .px(px(9.))
+                    .px_2()
                     .text_size(px(12.)),
                 )
             }
             let mut g = row()
                 .w_full()
-                .p(px(3.))
-                .gap(px(3.))
-                .rounded(px(10.))
-                .bg(p.base.opacity(if p.transparent { 0.48 } else { 0.72 }))
+                .p_1()
+                .gap_1()
+                .rounded(px(12.))
+                .bg(p.base)
                 .border_1()
                 .border_color(p.line);
-            for (i, (name, key)) in [("Выкл.", ""), ("Трек", "track"), ("Альбом", "album")]
+            for (i, (name, key)) in [("Выкл", ""), ("Трек", "track"), ("Альбом", "album")]
                 .into_iter()
                 .enumerate()
             {
@@ -667,7 +628,7 @@ impl Deck {
                             s.music.as_ref().unwrap().gain(key)
                         },
                     )
-                    .h(px(28.))
+                    .h(px(32.))
                     .text_size(px(12.))
                     .flex_1(),
                 )
@@ -675,10 +636,10 @@ impl Deck {
 
             out = out.child(
                 section(p)
-                    .child(bold("Воспроизведение", 13., p.fg))
-                    .child(text("Формат потока", 11., p.dim))
+                    .child(medium("Воспроизведение", 13., p.fg))
+                    .child(text("Формат потока", 12., p.dim))
                     .child(q)
-                    .child(text("ReplayGain", 11., p.dim))
+                    .child(text("ReplayGain", 12., p.dim))
                     .child(g)
                     .child(self.toggle_row(
                         cx,
@@ -702,37 +663,38 @@ impl Deck {
                     )),
             );
 
-            let mut account = section(p)
-                .child(bold("Интеграции и справка", 13., p.fg))
-                .child(self.nav_row(
-                    cx,
-                    "links",
-                    "activity",
-                    "Скробблинг",
-                    false,
-                    "chevron-right",
-                    |s, _, cx| s.go("Скробблинг", "integrations", cx),
-                ))
-                .child(self.nav_row(
-                    cx,
-                    "players",
-                    "headphones",
-                    "Плееры",
-                    false,
-                    "chevron-right",
-                    |s, _, cx| s.go("Плееры", "nd/player", cx),
-                ))
-                .child(self.nav_row(
-                    cx,
-                    "keys",
-                    "keyboard",
-                    "Горячие клавиши",
-                    false,
-                    "chevron-right",
-                    |s, w, cx| s.panel("keys", w, cx),
-                ));
-
             let api = self.api.as_ref().unwrap();
+            let mut account = section(p).child(medium("Интеграции и справка", 13., p.fg));
+            if api.has_native() {
+                account = account
+                    .child(self.nav_row(
+                        cx,
+                        "links",
+                        "activity",
+                        "Скробблинг",
+                        false,
+                        "chevron-right",
+                        |s, _, cx| s.go("Скробблинг", "integrations", cx),
+                    ))
+                    .child(self.nav_row(
+                        cx,
+                        "players",
+                        "headphones",
+                        "Плееры",
+                        false,
+                        "chevron-right",
+                        |s, _, cx| s.go("Плееры", "nd/player", cx),
+                    ));
+            }
+            account = account.child(self.nav_row(
+                cx,
+                "keys",
+                "keyboard",
+                "Горячие клавиши",
+                false,
+                "chevron-right",
+                |s, w, cx| s.panel("keys", w, cx),
+            ));
             for (key, label, glyph) in [
                 ("classicUrl", "Открыть Navidrome", "arrow-up-right"),
                 ("uploadUrl", "Загрузить музыку", "upload"),
@@ -754,23 +716,26 @@ impl Deck {
                     ))
                 }
             }
-            let danger_fg = hsla(353. / 360., 0.85, 0.68, 1.0);
-            let danger_bg = hsla(353. / 360., 0.78, 0.54, 0.14);
+            let danger_fg = hsla(355. / 360., 0.72, 0.62, 1.0);
+            let danger_bg = hsla(355. / 360., 0.70, 0.50, 0.14);
             account = account.child(
-                div().pt_1().border_t_1().border_color(p.line).child(
-                    btn(
-                        cx,
-                        "logout",
-                        "log-out",
-                        "Выйти из аккаунта",
-                        false,
-                        Deck::logout,
-                    )
-                    .w_full()
-                    .justify_start()
-                    .px_2()
-                    .text_color(danger_fg)
-                    .hover(move |s| s.bg(danger_bg).text_color(danger_fg)),
+                div().pt_2().border_t_1().border_color(p.line).child(
+                    row()
+                        .id("logout")
+                        .w_full()
+                        .h(px(36.))
+                        .px_2()
+                        .gap_3()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_color(danger_fg)
+                        .hover(move |s| s.bg(danger_bg))
+                        .child(icon("log-out", 16.))
+                        .child(text("Выйти из аккаунта", 13., danger_fg))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.logout(w, cx);
+                            cx.notify()
+                        })),
                 ),
             );
             out = out.child(account);
@@ -778,7 +743,7 @@ impl Deck {
         out
     }
 
-    pub fn draw_panel(&self, hide: bool, ambient: Hsla, _: &mut Window, cx: &mut Cx) -> Div {
+    pub fn draw_panel(&self, hide: bool, _: &mut Window, cx: &mut Cx) -> Div {
         let p = paint(cx);
         let k = self.drawer.as_str();
         let title = match k {
@@ -794,7 +759,7 @@ impl Deck {
         let mut body = col().gap_3();
 
         if k == "keys" {
-            let mut list = section(p).gap(px(8.));
+            let mut list = section(p).gap_2();
             for (key, label) in [
                 ("Пробел / K", "Пауза / пуск"),
                 ("V / F11", "Полноэкранный режим"),
@@ -816,7 +781,7 @@ impl Deck {
                         .justify_between()
                         .gap_2()
                         .child(text(label, 13., p.fg))
-                        .child(keycap(key, p)),
+                        .child(keycap(key, p, cx)),
                 )
             }
             body = body.child(list);
@@ -826,10 +791,10 @@ impl Deck {
             let m = self.music.as_ref().unwrap();
             let tabs = row()
                 .w_full()
-                .p(px(3.))
-                .gap(px(3.))
-                .rounded(px(10.))
-                .bg(p.card.opacity(if p.transparent { 0.52 } else { 0.72 }))
+                .p_1()
+                .gap_1()
+                .rounded(px(12.))
+                .bg(p.card)
                 .border_1()
                 .border_color(p.line)
                 .child(
@@ -841,7 +806,7 @@ impl Deck {
                         k == "queue",
                         |s, w, cx| s.panel("queue", w, cx),
                     )
-                    .h(px(30.))
+                    .h(px(32.))
                     .flex_1(),
                 )
                 .child(
@@ -853,7 +818,7 @@ impl Deck {
                         k == "lyrics",
                         |s, w, cx| s.panel("lyrics", w, cx),
                     )
-                    .h(px(30.))
+                    .h(px(32.))
                     .flex_1(),
                 );
             body = body.child(tabs);
@@ -865,8 +830,8 @@ impl Deck {
                             .items_center()
                             .py_8()
                             .gap_2()
-                            .text_color(p.dim)
-                            .child(icon("list-music", 28.))
+                            .text_color(p.muted)
+                            .child(icon("list-music", 32.))
                             .child(text("Очередь пуста", 14., p.dim)),
                     )
                 } else {
@@ -907,7 +872,7 @@ impl Deck {
                                 }),
                             ),
                     );
-                    let mut qlist = col().gap(px(3.));
+                    let mut qlist = col().gap_1();
                     for (i, t) in m.queue.iter().enumerate() {
                         let active = m.index == i;
                         let playing = active && m.active && !m.paused;
@@ -917,15 +882,11 @@ impl Deck {
                                 .w_full()
                                 .gap_2()
                                 .px_2()
-                                .py(px(6.))
-                                .rounded(px(9.))
+                                .py_2()
+                                .rounded(px(8.))
                                 .cursor_pointer()
-                                .when(active, |r| {
-                                    r.bg(p.accent.opacity(0.13))
-                                        .border_1()
-                                        .border_color(p.accent.opacity(0.24))
-                                })
-                                .hover(move |r| r.bg(p.card.opacity(0.72)))
+                                .when(active, |r| r.bg(p.raised).border_1().border_color(p.line))
+                                .hover(move |r| r.bg(p.card))
                                 .child(div().relative().child(self.art(t, 36., cx)).when(
                                     active,
                                     |d| {
@@ -934,7 +895,7 @@ impl Deck {
                                                 .absolute()
                                                 .inset_0()
                                                 .justify_center()
-                                                .rounded(px(5.))
+                                                .rounded(px(8.))
                                                 .bg(black().opacity(0.45))
                                                 .child(equalizer(
                                                     ("q-eq", i),
@@ -949,18 +910,18 @@ impl Deck {
                                     col()
                                         .min_w_0()
                                         .flex_1()
-                                        .child(bold(
+                                        .child(medium(
                                             name(t).to_owned(),
                                             13.,
                                             if active { p.accent } else { p.fg },
                                         ))
-                                        .child(text(field(t, "artist").to_owned(), 11., p.dim)),
+                                        .child(text(field(t, "artist").to_owned(), 12., p.dim)),
                                 )
                                 .child(
                                     btn(cx, ("up", i), "arrow-up", "", false, move |s, _, _| {
                                         s.music.as_mut().unwrap().swap(i, i.saturating_sub(1))
                                     })
-                                    .size(px(26.))
+                                    .size(px(28.))
                                     .px_0(),
                                 )
                                 .child(
@@ -972,14 +933,14 @@ impl Deck {
                                         false,
                                         move |s, _, _| s.music.as_mut().unwrap().swap(i, i + 1),
                                     )
-                                    .size(px(26.))
+                                    .size(px(28.))
                                     .px_0(),
                                 )
                                 .child(
                                     btn(cx, ("del", i), "x", "", false, move |s, _, _| {
                                         s.music.as_mut().unwrap().remove(i)
                                     })
-                                    .size(px(26.))
+                                    .size(px(28.))
                                     .px_0(),
                                 )
                                 .on_click(cx.listener(move |s, _, _, cx| s.play(i, cx))),
@@ -988,27 +949,11 @@ impl Deck {
                     body = body.child(qlist);
                 }
             } else {
-                // Lyrics tab in side drawer: supports ELRC, LRCLIB/streaming fallback, sync nudge & fullscreen launch!
                 let pos = (m.position + self.lyrics_offset).max(0.0);
                 let current = self.lyrics.active_index(pos);
                 let mut meta_bar = row().w_full().justify_between().items_center().gap_2();
                 if !self.lyrics.source.is_empty() {
-                    meta_bar = meta_bar.child(
-                        row()
-                            .h(px(24.))
-                            .px(px(8.))
-                            .gap(px(5.))
-                            .rounded_full()
-                            .bg(p.card)
-                            .border_1()
-                            .border_color(p.line)
-                            .text_size(px(11.))
-                            .text_color(p.dim)
-                            .when(self.lyrics.enhanced, |r| {
-                                r.child(div().size(px(6.)).rounded_full().bg(p.accent))
-                            })
-                            .child(self.lyrics.source.clone()),
-                    );
+                    meta_bar = meta_bar.child(mono(self.lyrics.source.clone(), 12., p.muted, cx));
                 } else {
                     meta_bar = meta_bar.child(div());
                 }
@@ -1020,7 +965,7 @@ impl Deck {
                                 btn(cx, "dr-sync-m", "", "−", false, |s, _, _| {
                                     s.lyrics_offset = (s.lyrics_offset - 0.25).clamp(-10., 10.)
                                 })
-                                .size(px(24.))
+                                .size(px(28.))
                                 .px_0()
                                 .text_size(px(12.)),
                             )
@@ -1033,15 +978,16 @@ impl Deck {
                                     self.lyrics_offset.abs() > 0.01,
                                     |s, _, _| s.lyrics_offset = 0.0,
                                 )
-                                .h(px(24.))
-                                .px(px(6.))
-                                .text_size(px(11.)),
+                                .h(px(28.))
+                                .px_2()
+                                .text_size(px(12.))
+                                .font_family(Theme::global(cx).mono_font_family.clone()),
                             )
                             .child(
                                 btn(cx, "dr-sync-p", "", "+", false, |s, _, _| {
                                     s.lyrics_offset = (s.lyrics_offset + 0.25).clamp(-10., 10.)
                                 })
-                                .size(px(24.))
+                                .size(px(28.))
                                 .px_0()
                                 .text_size(px(12.)),
                             )
@@ -1050,7 +996,7 @@ impl Deck {
                             btn(cx, "dr-fullscreen", "maximize-2", "", false, |s, w, cx| {
                                 s.enter_fullscreen(w, cx)
                             })
-                            .size(px(26.))
+                            .size(px(28.))
                             .px_0()
                             .tooltip(|w, cx| {
                                 gpui_component::tooltip::Tooltip::new("Полноэкранный режим (V)")
@@ -1062,18 +1008,18 @@ impl Deck {
 
                 if self.lyrics_loading {
                     body = body
-                        .child(self.skeleton_line("dr-sk-1", 0.85, 18., p.card))
-                        .child(self.skeleton_line("dr-sk-2", 0.65, 18., p.card))
-                        .child(self.skeleton_line("dr-sk-3", 0.90, 18., p.card))
-                        .child(self.skeleton_line("dr-sk-4", 0.55, 18., p.card));
+                        .child(self.skeleton_line("dr-sk-1", 0.85, 16., p.card))
+                        .child(self.skeleton_line("dr-sk-2", 0.65, 16., p.card))
+                        .child(self.skeleton_line("dr-sk-3", 0.90, 16., p.card))
+                        .child(self.skeleton_line("dr-sk-4", 0.55, 16., p.card));
                 } else if self.lyrics.is_empty() {
                     body = body.child(
                         col()
                             .items_center()
                             .py_8()
                             .gap_2()
-                            .text_color(p.dim)
-                            .child(icon("file-text", 28.))
+                            .text_color(p.muted)
+                            .child(icon("file-text", 32.))
                             .child(text("Нет текста для этого трека", 14., p.dim))
                             .child(btn(
                                 cx,
@@ -1096,60 +1042,52 @@ impl Deck {
                             )),
                     );
                 } else {
-                    let mut lines_box = col().gap(px(10.));
+                    let mut lines_box = col().gap_2();
                     for (i, line) in self.lyrics.lines.iter().enumerate() {
                         if line.text.trim().is_empty() {
-                            lines_box = lines_box.child(div().h(px(6.)));
+                            lines_box = lines_box.child(div().h_2());
                             continue;
                         }
                         let is_active = current == Some(i);
                         let at = line.start;
                         let mut row_el = div()
                             .id(("line", i))
-                            .px(px(10.))
-                            .py(px(5.))
+                            .px_3()
+                            .py_1()
                             .rounded(px(8.))
                             .when(at.is_some(), |d| d.cursor_pointer())
                             .when(is_active, |d| {
-                                d.bg(ambient.opacity(0.14))
-                                    .border_l_2()
-                                    .border_color(ambient)
+                                d.bg(p.raised).border_l_2().border_color(p.accent)
                             })
-                            .hover(move |s| {
-                                if at.is_some() {
-                                    s.bg(p.card.opacity(0.75))
-                                } else {
-                                    s
-                                }
-                            });
+                            .hover(move |s| if at.is_some() { s.bg(p.card) } else { s });
 
                         if is_active && !line.words.is_empty() {
                             let line_end = self.lyrics.line_end(i);
                             let mut wrow = div()
                                 .flex()
                                 .flex_wrap()
-                                .text_size(px(17.))
-                                .font_weight(FontWeight::BOLD);
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD);
                             for (wi, wt) in line.words.iter().enumerate() {
                                 let next_s = line.words.get(wi + 1).map(|nw| nw.start);
                                 let wp = word_progress(wt, next_s, line_end, pos);
                                 let col_c = if wp >= 1.0 {
                                     p.fg
                                 } else if wp > 0.0 {
-                                    ambient
+                                    p.accent
                                 } else {
-                                    p.dim
+                                    p.muted
                                 };
                                 wrow = wrow.child(div().text_color(col_c).child(wt.text.clone()));
                             }
                             row_el = row_el.child(wrow);
                         } else {
                             row_el = row_el
-                                .text_size(px(if is_active { 17. } else { 15. }))
+                                .text_size(px(if is_active { 16. } else { 14. }))
                                 .font_weight(if is_active {
-                                    FontWeight::BOLD
-                                } else {
                                     FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
                                 })
                                 .text_color(if is_active {
                                     p.fg
@@ -1178,6 +1116,7 @@ impl Deck {
                 section(p).child(
                     div()
                         .text_size(px(12.))
+                        .font_family(Theme::global(cx).mono_font_family.clone())
                         .text_color(p.fg)
                         .child(field(&self.detail, "_text").to_owned()),
                 ),
@@ -1190,19 +1129,10 @@ impl Deck {
             body = self.detail_panel(cx)
         }
 
-        let mut shell = col().flex_shrink_0().relative().overflow_hidden();
-
-        if k == "lyrics" && p.glow {
-            shell = shell.child(div().absolute().top_0().left_0().right_0().h(px(160.)).bg(
-                linear_gradient(
-                    180.,
-                    linear_color_stop(ambient.opacity(if p.dark { 0.16 } else { 0.10 }), 0.),
-                    linear_color_stop(transparent_black(), 1.),
-                ),
-            ));
-        }
-
-        shell = shell
+        let shell = col()
+            .flex_shrink_0()
+            .relative()
+            .overflow_hidden()
             .child(
                 row()
                     .px_4()
@@ -1210,7 +1140,7 @@ impl Deck {
                     .border_b_1()
                     .border_color(p.line)
                     .justify_between()
-                    .child(bold(title.to_string(), 17., p.fg))
+                    .child(semibold(title.to_string(), 16., p.fg))
                     .child(
                         btn(cx, "close-panel", "x", "", false, |s, _, _| {
                             s.drawer.clear()
@@ -1241,7 +1171,7 @@ impl Deck {
             );
 
         if p.orbit && !hide {
-            glass_island(shell.m_3().ml_0(), p, 14.)
+            island(shell.m_3().ml_0(), p, 16.)
         } else {
             shell.bg(p.nav).border_l_1().border_color(p.line)
         }
@@ -1249,47 +1179,174 @@ impl Deck {
 }
 
 impl Deck {
-    pub fn summary(&self, cx: &Cx) -> Div {
+    pub fn summary(&self, width: f32, cx: &Cx) -> Div {
         let p = paint(cx);
         let kind = self.route.split('?').next().unwrap();
-        let (key, star) = match kind {
-            "getArtist" => ("artist", "artistId"),
-            "getPlaylist" => ("playlist", ""),
-            _ => ("album", "albumId"),
+        let (key, star, kind_label) = match kind {
+            "getArtist" => ("artist", "artistId", "Артист"),
+            "getPlaylist" => ("playlist", "", "Плейлист"),
+            _ => ("album", "albumId", "Альбом"),
         };
         let v = &self.data[key];
         let id = v["id"].clone();
         let artist = field(v, "artist");
-        let mut line = row().gap(px(6.)).flex_wrap();
+        let title = {
+            let n = name(v);
+            if n.is_empty() || n == "—" {
+                self.title.clone()
+            } else {
+                n.to_owned()
+            }
+        };
+        let count = self.tracks.len();
+        let duration = self
+            .tracks
+            .iter()
+            .filter_map(|t| t["duration"].as_f64())
+            .sum::<f64>();
+        let year = v["year"].as_u64();
+
+        // Inline metadata line: Artist · Year · N треков · 1:25:34
+        let mut meta = row().gap_2().flex_wrap().items_center();
+        let mut has_prev = false;
+        if !artist.is_empty() {
+            let a = artist.to_owned();
+            let artist_id = encode(field(v, "artistId"));
+            meta = meta.child(
+                div()
+                    .id("artist")
+                    .cursor_pointer()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.fg)
+                    .hover(move |s| s.text_color(p.accent))
+                    .child(artist.to_owned())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.go(&a, &format!("getArtist?id={artist_id}"), cx);
+                        cx.notify()
+                    })),
+            );
+            has_prev = true;
+        }
+        if let Some(y) = year.filter(|&y| y > 0) {
+            if has_prev {
+                meta = meta.child(text("·", 13., p.muted));
+            }
+            meta = meta.child(mono(y.to_string(), 13., p.dim, cx));
+            has_prev = true;
+        }
+        if count > 0 {
+            if has_prev {
+                meta = meta.child(text("·", 13., p.muted));
+            }
+            meta = meta.child(mono(
+                format!(
+                    "{} · {}",
+                    plural_ru(count as u64, "трек", "трека", "треков"),
+                    time(duration)
+                ),
+                13.,
+                p.muted,
+                cx,
+            ));
+        }
+
+        // Unified action bar: Play + Queue + Shuffle | Favorite / Rating / Playlist / Info
+        let mut actions = row().gap_2().mt_2().flex_wrap().items_center();
+        if !self.tracks.is_empty() {
+            let tr = self.tracks.clone();
+            actions = actions.child(primary_btn(
+                cx,
+                "listen",
+                "play",
+                "Слушать",
+                move |s, _, cx| s.play_list(&tr, 0, cx),
+            ));
+            let tr = self.tracks.clone();
+            actions = actions.child(
+                btn(
+                    cx,
+                    "enqueue",
+                    "list-plus",
+                    if width > 560. {
+                        "В очередь"
+                    } else {
+                        ""
+                    },
+                    false,
+                    move |s, _, _| s.enqueue(&tr, false),
+                )
+                .h(px(36.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.line),
+            );
+            actions = actions.child(
+                btn(
+                    cx,
+                    "mix-page",
+                    "shuffle",
+                    if width > 680. {
+                        "Перемешать"
+                    } else {
+                        ""
+                    },
+                    false,
+                    |s, _, cx| {
+                        let mut a = s.tracks.as_ref().clone();
+                        for i in (1..a.len()).rev() {
+                            a.swap(i, player::random(i + 1))
+                        }
+                        s.play_list(&a, 0, cx)
+                    },
+                )
+                .h(px(36.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.line),
+            );
+            actions = actions.child(div().w(px(1.)).h(px(20.)).bg(p.line).mx_1());
+        }
         if !star.is_empty() {
             let fav = v["starred"] != false && !v["starred"].is_null();
-            line = line.child(btn(cx, "favorite", "heart", "", fav, move |s, _, cx| {
-                s.post(if fav { "unstar" } else { "star" }, json!({(star):id}), cx);
-                s.data[key]["starred"] = json!(!fav)
-            }));
+            actions = actions.child(
+                btn(cx, "favorite", "heart", "", fav, move |s, _, cx| {
+                    s.post(if fav { "unstar" } else { "star" }, json!({(star):id}), cx);
+                    s.data[key]["starred"] = json!(!fav)
+                })
+                .size(px(36.))
+                .px_0(),
+            );
             if key == "artist" {
                 let id = encode(field(v, "id"));
-                line = line.child(btn(
-                    cx,
-                    "radio",
-                    "radio",
-                    "Радио",
-                    false,
-                    move |s, _, cx| {
-                        s.go(
-                            "Радио артиста",
-                            &format!("getSimilarSongs2?id={id}&count=60"),
-                            cx,
-                        )
-                    },
-                ))
+                actions = actions.child(
+                    btn(
+                        cx,
+                        "radio",
+                        "radio",
+                        "Радио",
+                        false,
+                        move |s, _, cx| {
+                            s.go(
+                                "Радио артиста",
+                                &format!("getSimilarSongs2?id={id}&count=60"),
+                                cx,
+                            )
+                        },
+                    )
+                    .h(px(36.))
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.line),
+                )
             }
             if key == "album" {
                 let id = v["id"].clone();
+                let mut stars = row();
                 for n in 1..=5 {
                     let id = id.clone();
                     let cur = v["userRating"].as_u64().unwrap_or(0);
-                    line = line.child(
+                    stars = stars.child(
                         btn(
                             cx,
                             ("rate", n as usize),
@@ -1302,92 +1359,89 @@ impl Deck {
                                 s.post("setRating", json!({"id":id,"rating":x}), cx)
                             },
                         )
-                        .px_1(),
+                        .size(px(28.))
+                        .px_0(),
                     )
                 }
+                actions = actions.child(stars);
             }
         }
         if key == "playlist" {
-            line = line
-                .child(btn(cx, "rename", "pencil", "", false, |s, w, cx| {
-                    s.editor(
-                        "playlist",
-                        "Изменить плейлист",
-                        s.data["playlist"].clone(),
-                        w,
-                        cx,
-                    )
-                }))
-                .child(btn(cx, "remove", "trash-2", "", false, |s, w, cx| {
-                    let v = s.data["playlist"].clone();
-                    s.confirm_delete(
-                        format!("playlist/{}", encode(field(&v, "id"))),
-                        name(&v),
-                        w,
-                        cx,
-                    )
-                }))
+            actions = actions
+                .child(
+                    btn(cx, "rename", "pencil", "", false, |s, w, cx| {
+                        s.editor(
+                            "playlist",
+                            "Изменить плейлист",
+                            s.data["playlist"].clone(),
+                            w,
+                            cx,
+                        )
+                    })
+                    .size(px(36.))
+                    .px_0(),
+                )
+                .child(
+                    btn(cx, "remove", "trash-2", "", false, |s, w, cx| {
+                        let v = s.data["playlist"].clone();
+                        s.confirm_delete(
+                            format!("playlist/{}", encode(field(&v, "id"))),
+                            name(&v),
+                            w,
+                            cx,
+                        )
+                    })
+                    .size(px(36.))
+                    .px_0(),
+                )
         }
-        line = line.child(btn(
-            cx,
-            "detail-info",
-            "info",
-            "",
-            false,
-            move |s, w, cx| {
+        actions = actions.child(
+            btn(cx, "detail-info", "info", "", false, move |s, w, cx| {
                 s.detail = s.data[key].clone();
                 s.panel("info", w, cx)
-            },
-        ));
-        let mut info = col().min_w_0().flex_1().gap_2();
-        if !artist.is_empty() {
-            let a = artist.to_owned();
-            let id = encode(field(v, "artistId"));
-            info = info.child(
-                btn(cx, "artist", "mic-2", artist, false, move |s, _, cx| {
-                    s.go(&a, &format!("getArtist?id={id}"), cx)
-                })
-                .justify_start()
-                .text_color(p.accent),
-            )
-        }
-        let count = self.tracks.len();
-        let duration = self
-            .tracks
-            .iter()
-            .filter_map(|t| t["duration"].as_f64())
-            .sum::<f64>();
-        if count > 0 {
-            info = info.child(text(
-                format!("{count} треков   ·   {}", time(duration)),
-                13.,
-                p.dim,
-            ))
-        }
+            })
+            .size(px(36.))
+            .px_0(),
+        );
+
+        let art_n = if width > 640. { 160. } else { 112. };
         let pic = self
-            .art(v, 148., cx)
+            .art_styled(v, art_n, key == "artist", cx)
             .id("expand")
             .cursor_pointer()
-            .shadow(vec![BoxShadow {
-                color: black().opacity(0.32),
-                offset: point(px(0.), px(10.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .when(!p.dark, |d| {
+                d.shadow(vec![BoxShadow {
+                    color: black().opacity(0.08),
+                    offset: point(px(0.), px(6.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
             .on_click(cx.listener(move |s, _, w, cx| {
                 s.detail = s.data[key].clone();
                 s.panel("cover", w, cx)
             }));
+
+        let info = col()
+            .min_w_0()
+            .flex_1()
+            .gap_2()
+            .child(text(kind_label, 12., p.muted))
+            .child(semibold(title, if width > 680. { 28. } else { 24. }, p.fg))
+            .child(meta)
+            .child(actions);
+
         row()
-            .gap_5()
-            .p_4()
-            .rounded(px(14.))
-            .bg(p.card.opacity(if p.transparent { 0.48 } else { 0.55 }))
-            .border_1()
-            .border_color(if p.transparent { p.glass_edge } else { p.line })
+            .w_full()
+            .gap(px(if width > 640. { 24. } else { 16. }))
+            .pb_6()
+            .border_b_1()
+            .border_color(p.line)
+            .items_end()
+            .flex_shrink_0()
             .child(pic)
-            .child(info.child(line))
+            .child(info)
     }
 
     pub fn extra(&self, cx: &Cx) -> Div {
@@ -1415,20 +1469,20 @@ impl Deck {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(self.art(t, 300., cx).shadow_lg()),
+                    .child(self.art(t, 288., cx)),
             )
             .child(
                 col()
-                    .gap(px(2.))
-                    .child(bold(name(t).to_owned(), 18., p.fg))
-                    .child(text(field(t, "artist").to_owned(), 14., p.dim)),
+                    .gap_1()
+                    .child(semibold(name(t).to_owned(), 16., p.fg))
+                    .child(text(field(t, "artist").to_owned(), 13., p.dim)),
             );
         if self.drawer == "track" || self.drawer == "info" && !self.route.starts_with("getArtist") {
             out = out.child(self.file_actions(cx))
         }
         if self.drawer == "track" {
             let mut acts = section(p)
-                .gap(px(4.))
+                .gap_1()
                 .child(self.nav_row(
                     cx,
                     "next-in",
@@ -1456,31 +1510,35 @@ impl Deck {
             let mut stars = row().gap_1().px_2().py_1();
             for n in 1..=5 {
                 let cur = t["userRating"].as_u64().unwrap_or(0);
-                stars = stars.child(btn(
-                    cx,
-                    ("track-rate", n as usize),
-                    "star",
-                    "",
-                    cur >= n,
-                    move |s, _, cx| {
-                        let x = if cur == n { 0 } else { n };
-                        s.detail["userRating"] = json!(x);
-                        s.post("setRating", json!({"id":s.detail["id"],"rating":x}), cx)
-                    },
-                ))
+                stars = stars.child(
+                    btn(
+                        cx,
+                        ("track-rate", n as usize),
+                        "star",
+                        "",
+                        cur >= n,
+                        move |s, _, cx| {
+                            let x = if cur == n { 0 } else { n };
+                            s.detail["userRating"] = json!(x);
+                            s.post("setRating", json!({"id":s.detail["id"],"rating":x}), cx)
+                        },
+                    )
+                    .size(px(28.))
+                    .px_0(),
+                )
             }
             acts = acts.child(stars);
-            for (k, label, what) in [
-                ("albumId", "К альбому", "getAlbum"),
-                ("artistId", "К артисту", "getArtist"),
-                ("id", "Похожие треки", "getSimilarSongs2"),
+            for (k, glyph, label, what) in [
+                ("albumId", "disc-3", "К альбому", "getAlbum"),
+                ("artistId", "mic-2", "К артисту", "getArtist"),
+                ("id", "radio", "Похожие треки", "getSimilarSongs2"),
             ] {
                 let id = encode(field(t, k));
                 if !id.is_empty() {
                     acts = acts.child(self.nav_row(
                         cx,
                         k,
-                        "disc-3",
+                        glyph,
                         label,
                         false,
                         "chevron-right",
@@ -1504,7 +1562,7 @@ impl Deck {
                 )
             }
         }
-        let mut meta = section(p).gap(px(6.));
+        let mut meta = section(p).gap_2();
         let mut has_meta = false;
         for k in [
             "year",
@@ -1520,21 +1578,24 @@ impl Deck {
         ] {
             if !t[k].is_null() && t[k] != "" {
                 has_meta = true;
+                let val_str = meta_value(k, &t[k]);
+                let val_el = div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .text_size(px(12.))
+                    .text_color(p.fg)
+                    .when(meta_is_numeric(k), |d| {
+                        d.font_family(Theme::global(cx).mono_font_family.clone())
+                    })
+                    .truncate()
+                    .child(val_str);
                 meta = meta.child(
                     row()
                         .justify_between()
                         .gap_3()
                         .child(text(meta_label(k), 12., p.dim))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_right()
-                                .text_size(px(12.))
-                                .text_color(p.fg)
-                                .truncate()
-                                .child(meta_value(k, &t[k])),
-                        ),
+                        .child(val_el),
                 );
             }
         }

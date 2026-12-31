@@ -83,21 +83,17 @@ pub struct Paint {
     pub base: Hsla,
     pub nav: Hsla,
     pub card: Hsla,
+    pub raised: Hsla,
     pub fg: Hsla,
     pub dim: Hsla,
+    pub muted: Hsla,
     pub accent: Hsla,
     pub line: Hsla,
     pub on: Hsla,
-    pub glass_edge: Hsla,
-    pub glass_top: Hsla,
-    pub glass_bot: Hsla,
-    pub rim: Hsla,
-    pub shade: Hsla,
     pub dark: bool,
     pub orbit: bool,
     pub transparent: bool,
-    pub frost: bool,
-    pub glow: bool,
+    pub album_tint: bool,
 }
 impl Global for Paint {}
 pub fn paint(cx: &App) -> Paint {
@@ -139,17 +135,44 @@ pub fn save(v: &V) -> std::io::Result<()> {
     fs::write(p, v.to_string())
 }
 
-fn frost_tint(base: Hsla, fg: Hsla, mix: f32, alpha: f32) -> Hsla {
-    let a = base.to_rgb();
-    let b = fg.to_rgb();
-    let mut c = Hsla::from(Rgba {
-        r: a.r + (b.r - a.r) * mix,
-        g: a.g + (b.g - a.g) * mix,
-        b: a.b + (b.b - a.b) * mix,
+fn mix_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let a = a.to_rgb();
+    let b = b.to_rgb();
+    Hsla::from(Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
         a: 1.0,
-    });
-    c.a = alpha;
-    c
+    })
+}
+
+fn relative_luminance(c: Hsla) -> f32 {
+    let rgb = c.to_rgb();
+    let lin = |ch: f32| {
+        if ch <= 0.03928 {
+            ch / 12.92
+        } else {
+            ((ch + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn readable_on(bg: Hsla) -> Hsla {
+    let dark_ink: Hsla = rgb(0x111214).into();
+    let light_ink = white();
+    if contrast_ratio(bg, dark_ink) >= contrast_ratio(bg, light_ink) {
+        dark_ink
+    } else {
+        light_ink
+    }
 }
 
 pub fn extract_tint(render: &RenderImage, dark: bool) -> Option<Hsla> {
@@ -192,11 +215,11 @@ pub fn extract_tint(render: &RenderImage, dark: bool) -> Option<Hsla> {
         return None;
     }
     let h = (sum_sin.atan2(sum_cos) / std::f32::consts::TAU).rem_euclid(1.0);
-    let s = (sum_s / weight).clamp(0.48, 0.84);
+    let s = (sum_s / weight).clamp(0.32, 0.64);
     let l = if dark {
-        (sum_l / weight).clamp(0.56, 0.72)
+        (sum_l / weight).clamp(0.48, 0.64)
     } else {
-        (sum_l / weight).clamp(0.38, 0.54)
+        (sum_l / weight).clamp(0.34, 0.48)
     };
     Some(hsla(h, s, l, 1.0))
 }
@@ -217,11 +240,14 @@ impl Deck {
     pub fn opacity(&self) -> f32 {
         self.prefs["opacity"]
             .as_f64()
-            .unwrap_or(0.80)
-            .clamp(0.35, 0.98) as f32
+            .unwrap_or(0.84)
+            .clamp(0.40, 0.98) as f32
     }
-    pub fn glow(&self) -> bool {
-        self.prefs["glow"].as_bool().unwrap_or(true)
+    pub fn album_tint(&self) -> bool {
+        self.prefs["album_tint"]
+            .as_bool()
+            .or_else(|| self.prefs["glow"].as_bool())
+            .unwrap_or(true)
     }
     pub fn reduce_motion(&self) -> bool {
         self.prefs["reduce_motion"] == true
@@ -247,62 +273,21 @@ impl Deck {
         let dark = base.l < 0.5;
         let orbit = self.layout() == 2;
         let transparent = orbit && self.transparent();
-        let frost = transparent && self.frost();
-        let glow = self.glow();
-        let line = fg.opacity(if dark { 0.095 } else { 0.11 });
+        let album_tint = self.album_tint();
+        let line = fg.opacity(if dark { 0.08 } else { 0.10 });
+        let muted = mix_color(dim, base, if dark { 0.16 } else { 0.12 });
+        let mut raised = mix_color(card, fg, if dark { 0.06 } else { 0.04 });
 
-        let (glass_edge, glass_top, glass_bot, rim, shade) = if frost {
+        if transparent {
             let alpha = self.opacity();
-            // Frosted acrylic glass: subtle milky diffusion veil + crisp specular highlight
-            base = frost_tint(base, fg, if dark { 0.025 } else { 0.14 }, alpha);
-            let island_alpha = (alpha * 0.78).clamp(0.34, 0.88);
-            nav = frost_tint(nav, fg, if dark { 0.045 } else { 0.22 }, island_alpha);
-            card = frost_tint(
-                card,
-                fg,
-                if dark { 0.05 } else { 0.18 },
-                (alpha * 0.74).clamp(0.34, 0.86),
-            );
-            let edge = if dark {
-                white().opacity(0.15)
-            } else {
-                white().opacity(0.72)
-            };
-            let top = frost_tint(
-                nav,
-                white(),
-                if dark { 0.08 } else { 0.45 },
-                (island_alpha + 0.04).min(0.92),
-            );
-            let bot = nav.opacity((island_alpha - 0.05).max(0.28));
-            let rim = if dark {
-                white().opacity(0.11)
-            } else {
-                white().opacity(0.78)
-            };
-            let shade = black().opacity(if dark { 0.34 } else { 0.12 });
-            (edge, top, bot, rim, shade)
-        } else if transparent {
-            let alpha = self.opacity();
-            // Clear transparency: crisp pure color tint without milky frosted sheen
+            // Crisp flat translucency without milky veils or specular rims.
             base.a = alpha;
-            let island_alpha = (alpha * 0.72).clamp(0.26, 0.84);
-            nav.a = island_alpha;
-            card.a = (alpha * 0.68).clamp(0.28, 0.82);
-            let edge = fg.opacity(if dark { 0.11 } else { 0.14 });
-            let shade = black().opacity(if dark { 0.24 } else { 0.09 });
-            (edge, nav, nav, transparent_black(), shade)
-        } else {
-            let edge = line;
-            let shade = black().opacity(if dark { 0.22 } else { 0.08 });
-            (edge, nav, nav, transparent_black(), shade)
-        };
+            nav.a = (alpha * 0.86).clamp(0.42, 0.94);
+            card.a = (alpha * 0.80).clamp(0.38, 0.90);
+            raised.a = (alpha * 0.88).clamp(0.46, 0.94);
+        }
 
-        let on = if accent.to_rgb().g > 0.65 || accent.l > 0.73 {
-            rgb(0x10131a).into()
-        } else {
-            white()
-        };
+        let on = readable_on(accent);
         Theme::change(
             if dark {
                 ThemeMode::Dark
@@ -318,44 +303,36 @@ impl Deck {
         theme.colors.foreground = fg;
         theme.colors.primary = accent;
         theme.colors.primary_foreground = on;
-        theme.colors.ring = accent.opacity(0.7);
+        theme.colors.ring = accent.opacity(0.65);
         theme.colors.caret = accent;
-        theme.colors.selection = accent.opacity(0.26);
-        theme.colors.border = glass_edge;
-        theme.colors.input = if transparent {
-            glass_edge
-        } else {
-            fg.opacity(0.14)
-        };
+        theme.colors.selection = accent.opacity(0.22);
+        theme.colors.border = line;
+        theme.colors.input = fg.opacity(if dark { 0.12 } else { 0.14 });
         theme.colors.muted = card;
         theme.colors.muted_foreground = dim;
-        theme.colors.popover = if transparent { nav.opacity(0.94) } else { nav };
+        theme.colors.popover = if transparent { nav.opacity(0.96) } else { nav };
         theme.colors.popover_foreground = fg;
         theme.colors.title_bar = nav;
-        theme.colors.title_bar_border = if transparent { glass_edge } else { line };
+        theme.colors.title_bar_border = line;
         theme.colors.scrollbar = transparent_black();
-        theme.colors.scrollbar_thumb = fg.opacity(if dark { 0.18 } else { 0.22 });
-        theme.colors.scrollbar_thumb_hover = accent.opacity(0.65);
+        theme.colors.scrollbar_thumb = fg.opacity(if dark { 0.16 } else { 0.20 });
+        theme.colors.scrollbar_thumb_hover = fg.opacity(if dark { 0.30 } else { 0.34 });
 
         cx.set_global(Paint {
             base,
             nav,
             card,
+            raised,
             fg,
             dim,
+            muted,
             accent,
             line,
             on,
-            glass_edge,
-            glass_top,
-            glass_bot,
-            rim,
-            shade,
             dark,
             orbit,
             transparent,
-            frost,
-            glow,
+            album_tint,
         });
     }
     pub fn persist(&mut self) {

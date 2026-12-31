@@ -54,30 +54,90 @@ fn m3u(mut out: impl Write, tracks: &[V]) -> io::Result<()> {
     Ok(())
 }
 fn download(api: &Api, id: &str, out: &mut File) -> anyhow::Result<()> {
+    let initial = url::Url::parse(&api.url(&format!("download?id={}", encode(id))))?;
+    let mut current = initial.clone();
+    let mut trusted = true;
+    let mut visited = std::collections::HashSet::from([current.to_string()]);
     let mut h = curl::easy::Easy::new();
-    h.url(&api.url(&format!("download?id={}", encode(id))))?;
-    if !api.cookie.is_empty() {
-        h.cookie(&api.cookie)?
-    }
-    h.connect_timeout(Duration::from_secs(10))?;
-    h.low_speed_limit(10)?;
-    h.low_speed_time(Duration::from_secs(60))?;
-    h.fail_on_error(true)?;
-    {
-        let mut t = h.transfer();
-        t.write_function(|chunk| {
-            Ok(if out.write_all(chunk).is_ok() {
-                chunk.len()
-            } else {
-                0
-            })
-        })?;
-        t.perform()?;
-    }
-    let mime = h.content_type()?.unwrap_or_default();
+    let mut redirects = 0usize;
+    let (code, mime, written) = loop {
+        h.reset();
+        h.url(current.as_str())?;
+        if trusted && !api.cookie.is_empty() {
+            h.cookie(&api.cookie)?;
+        }
+        h.connect_timeout(Duration::from_secs(10))?;
+        h.low_speed_limit(10)?;
+        h.low_speed_time(Duration::from_secs(60))?;
+        h.fail_on_error(true)?;
+        let status = std::cell::Cell::new(0u32);
+        let mut location: Option<String> = None;
+        let mut written = 0u64;
+        let mut write_err = false;
+        {
+            let mut t = h.transfer();
+            t.header_function(|line| {
+                if let Ok(s) = std::str::from_utf8(line) {
+                    if s.starts_with("HTTP/") {
+                        status.set(
+                            s.split_whitespace()
+                                .nth(1)
+                                .and_then(|c| c.parse().ok())
+                                .unwrap_or(0),
+                        );
+                        location = None;
+                    } else if let Some((key, value)) = s.split_once(':')
+                        && key.eq_ignore_ascii_case("location")
+                    {
+                        location = Some(value.trim().to_owned());
+                    }
+                }
+                true
+            })?;
+            t.write_function(|chunk| {
+                if crate::api::is_redirect_status(status.get()) {
+                    return Ok(chunk.len());
+                }
+                if out.write_all(chunk).is_ok() {
+                    written += chunk.len() as u64;
+                    Ok(chunk.len())
+                } else {
+                    write_err = true;
+                    Ok(0)
+                }
+            })?;
+            t.perform()?;
+        }
+        let code = h.response_code()?;
+        if crate::api::is_redirect_status(code) {
+            if redirects >= crate::api::MAX_REDIRECTS {
+                anyhow::bail!(
+                    "Слишком много перенаправлений (больше {})",
+                    crate::api::MAX_REDIRECTS
+                );
+            }
+            let loc = location
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("Перенаправление ({code}) без адреса Location"))?;
+            let next = crate::api::resolve_redirect(&current, loc).map_err(anyhow::Error::msg)?;
+            if !visited.insert(next.to_string()) {
+                anyhow::bail!(
+                    "Обнаружен цикл перенаправлений ({})",
+                    crate::api::display_url(&next)
+                );
+            }
+            trusted = trusted && crate::api::same_origin_or_upgrade(&initial, &next);
+            current = next;
+            redirects += 1;
+            continue;
+        }
+        anyhow::ensure!(!write_err, "Ошибка записи файла");
+        let mime = h.content_type()?.unwrap_or_default().to_ascii_lowercase();
+        break (code, mime, written);
+    };
     anyhow::ensure!(
-        h.response_code()? == 200
-            && h.download_size()? > 0.
+        code == 200
+            && written > 0
             && !mime.starts_with("text/")
             && !mime.contains("json")
             && !mime.contains("xml"),
@@ -164,4 +224,77 @@ fn filenames_are_unique_and_confined() {
     std::fs::remove_file(a).unwrap();
     std::fs::remove_file(b).unwrap();
     std::fs::remove_dir(dir).unwrap()
+}
+
+#[::core::prelude::v1::test]
+fn download_follows_redirects_and_strips_cookie_cross_origin() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    let cdn = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", origin.local_addr().unwrap());
+    let cdn_url = format!("http://{}/file.flac", cdn.local_addr().unwrap());
+    let cdn_url_srv = cdn_url.clone();
+    let t1 = std::thread::spawn(move || {
+        // First hop: same-origin redirect, keeps Cookie.
+        let (mut s, _) = origin.accept().unwrap();
+        let mut req = String::new();
+        let mut r = BufReader::new(&s);
+        while !req.ends_with("\r\n\r\n") {
+            assert_ne!(r.read_line(&mut req).unwrap(), 0);
+        }
+        assert!(req.contains("Cookie: groovefold=dl"), "{req}");
+        let body = "<html>redirect 1</html>";
+        write!(
+            s,
+            "HTTP/1.1 302 Found\r\nLocation: /api/download2?id=1\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        // Second hop: same-origin, redirects cross-origin to CDN.
+        let (mut s, _) = origin.accept().unwrap();
+        let mut req = String::new();
+        let mut r = BufReader::new(&s);
+        while !req.ends_with("\r\n\r\n") {
+            assert_ne!(r.read_line(&mut req).unwrap(), 0);
+        }
+        assert!(req.contains("Cookie: groovefold=dl"), "{req}");
+        let body = "<html>redirect 2</html>";
+        write!(
+            s,
+            "HTTP/1.1 302 Found\r\nLocation: {cdn_url_srv}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let t2 = std::thread::spawn(move || {
+        let (mut s, _) = cdn.accept().unwrap();
+        let mut req = String::new();
+        let mut r = BufReader::new(&s);
+        while !req.ends_with("\r\n\r\n") {
+            assert_ne!(r.read_line(&mut req).unwrap(), 0);
+        }
+        assert!(!req.to_ascii_lowercase().contains("cookie:"), "{req}");
+        let payload = b"fLaC-mock-audio";
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        )
+        .unwrap();
+        s.write_all(payload).unwrap();
+    });
+    let api = Api::connect_for_test(base, "groovefold=dl".into());
+    let dir = std::env::temp_dir().join(format!("groovefold-dl-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let (mut file, path) = create(&dir, "track", "flac").unwrap();
+    download(&api, "1", &mut file).unwrap();
+    drop(file);
+    let mut got = Vec::new();
+    File::open(&path).unwrap().read_to_end(&mut got).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(got, b"fLaC-mock-audio");
+    t1.join().unwrap();
+    t2.join().unwrap();
 }

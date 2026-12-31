@@ -106,7 +106,6 @@ struct Deck {
     fullscreen_queue: bool,
     fs_entered_os: bool,
     follow: String,
-    like_pulse: u64,
     toast_seq: u64,
 }
 fn edit(placeholder: &str, value: &str, secret: bool, w: &mut Window, cx: &mut App) -> Edit {
@@ -121,7 +120,15 @@ fn value(e: &Edit, cx: &App) -> String {
     e.read(cx).value().to_string()
 }
 fn time(s: f64) -> String {
-    format!("{}:{:02}", s as u64 / 60, s as u64 % 60)
+    let total = s.max(0.) as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let sec = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
 }
 fn work<T: Send + 'static>(
     cx: &mut Cx,
@@ -150,7 +157,7 @@ impl Deck {
         );
         let user = edit("Имя пользователя", field(&prefs, "user"), false, w, cx);
         let password = edit("Пароль", "", true, w, cx);
-        let search = edit("Поиск по медиатеке", "", false, w, cx);
+        let search = edit("Поиск", "", false, w, cx);
         let weak = cx.weak_entity();
         cx.intercept_keystrokes(move |e, w, cx| {
             let _ = weak.update(cx, |s, cx| s.shortcut(&e.keystroke, w, cx));
@@ -258,7 +265,6 @@ impl Deck {
             fullscreen_queue: false,
             fs_entered_os: false,
             follow: String::new(),
-            like_pulse: 0,
             toast_seq: 0,
         };
         s.restyle(w, cx);
@@ -327,7 +333,7 @@ impl Deck {
     }
     pub fn ambient(&mut self, cover_id: &str, w: &mut Window, cx: &mut App) -> Hsla {
         let p = paint(cx);
-        if !p.glow || cover_id.is_empty() {
+        if !p.album_tint || cover_id.is_empty() {
             return p.accent;
         }
         if let Some(cached) = self.cover_tints.get(cover_id) {
@@ -345,7 +351,7 @@ impl Deck {
     fn find(&mut self, cx: &mut Cx) {
         let q = value(&self.search, cx);
         if !q.trim().is_empty() {
-            self.go(&format!("Поиск • {}", q.trim()), &search(q.trim(), 0), cx)
+            self.go(&format!("Поиск · {}", q.trim()), &search(q.trim(), 0), cx)
         }
     }
     fn login(&mut self, w: &mut Window, cx: &mut Cx) {
@@ -479,17 +485,17 @@ mod ui_audit {
         assert_eq!(volume_icon(20.0), "volume");
         assert_eq!(volume_icon(50.0), "volume-1");
         assert_eq!(volume_icon(85.0), "volume-2");
-        assert_eq!(format_badge(&V::Null, true), "LIVE");
+        assert_eq!(format_badge(&V::Null, true), "Эфир");
         assert_eq!(
             format_badge(
                 &json!({"suffix": "flac", "bitDepth": 24, "bitRate": 1100}),
                 false
             ),
-            "FLAC · 24b"
+            "FLAC · 24 bit"
         );
         assert_eq!(
             format_badge(&json!({"suffix": "opus", "bitRate": 160}), false),
-            "OPUS · 160k"
+            "OPUS · 160 kbps"
         );
         assert_eq!(fullscreen::FS_STYLES.len(), 4);
     }

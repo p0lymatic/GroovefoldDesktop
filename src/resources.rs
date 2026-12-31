@@ -57,6 +57,113 @@ fn fields(kind: &str) -> &'static [(&'static str, &'static str)] {
         _ => &[],
     }
 }
+fn decode_segment(s: &str) -> String {
+    url::form_urlencoded::parse(format!("k={s}").as_bytes())
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_else(|| s.to_owned())
+}
+fn subsonic_change(api: &Api, verb: &str, path: &str, body: V) -> Result<V, String> {
+    match (verb, path) {
+        ("POST", "playlist") => {
+            let mut req = json!({"name": body["name"]});
+            if body["_ids"].as_array().is_some_and(|a| !a.is_empty()) {
+                req["songId"] = body["_ids"].clone();
+            }
+            let r = api.request("createPlaylist", Some(req))?;
+            let pl = r["playlist"].clone();
+            let pid = field(&pl, "id");
+            if !pid.is_empty()
+                && (!field(&body, "comment").is_empty() || body["public"].is_boolean())
+            {
+                let mut upd = json!({"playlistId": pid});
+                if !field(&body, "comment").is_empty() {
+                    upd["comment"] = body["comment"].clone();
+                }
+                if body["public"].is_boolean() {
+                    upd["public"] = body["public"].clone();
+                }
+                api.request("updatePlaylist", Some(upd))?;
+            }
+            Ok(pl)
+        }
+        ("POST", "radio") => {
+            let mut req = json!({"streamUrl": body["streamUrl"], "name": body["name"]});
+            if !field(&body, "homePageUrl").is_empty() {
+                req["homepageUrl"] = body["homePageUrl"].clone();
+            }
+            api.request("createInternetRadioStation", Some(req))
+        }
+        ("POST", "share") => {
+            let mut req = json!({"id": body["resourceIds"]});
+            if !field(&body, "description").is_empty() {
+                req["description"] = body["description"].clone();
+            }
+            let r = api.request("createShare", Some(req))?;
+            Ok(r["shares"]["share"][0].clone())
+        }
+        _ => {
+            if let Some(rest) = path.strip_prefix("playlist/") {
+                if let Some((raw_id, query)) = rest.split_once("/tracks") {
+                    let pid = decode_segment(raw_id);
+                    if verb == "POST" {
+                        return api.request(
+                            "updatePlaylist",
+                            Some(json!({"playlistId": pid, "songIdToAdd": body["ids"]})),
+                        );
+                    }
+                    if verb == "DELETE"
+                        && let Some(idx) = query.strip_prefix("?index=")
+                    {
+                        return api.request(
+                            "updatePlaylist",
+                            Some(json!({"playlistId": pid, "songIndexToRemove": idx})),
+                        );
+                    }
+                } else if !rest.contains('/') {
+                    let pid = decode_segment(rest);
+                    if verb == "PUT" {
+                        let mut req = json!({"playlistId": pid});
+                        for k in ["name", "comment", "public"] {
+                            if !body[k].is_null() {
+                                req[k] = body[k].clone();
+                            }
+                        }
+                        return api.request("updatePlaylist", Some(req));
+                    }
+                    if verb == "DELETE" {
+                        return api.request("deletePlaylist", Some(json!({"id": pid})));
+                    }
+                }
+            } else if let Some(raw_id) = path.strip_prefix("radio/") {
+                let id = decode_segment(raw_id);
+                if verb == "PUT" {
+                    let mut req =
+                        json!({"id": id, "streamUrl": body["streamUrl"], "name": body["name"]});
+                    if !field(&body, "homePageUrl").is_empty() {
+                        req["homepageUrl"] = body["homePageUrl"].clone();
+                    }
+                    return api.request("updateInternetRadioStation", Some(req));
+                }
+                if verb == "DELETE" {
+                    return api.request("deleteInternetRadioStation", Some(json!({"id": id})));
+                }
+            } else if let Some(raw_id) = path.strip_prefix("share/") {
+                let id = decode_segment(raw_id);
+                if verb == "PUT" {
+                    return api.request(
+                        "updateShare",
+                        Some(json!({"id": id, "description": body["description"]})),
+                    );
+                }
+                if verb == "DELETE" {
+                    return api.request("deleteShare", Some(json!({"id": id})));
+                }
+            }
+            Err("Эта функция недоступна в режиме Subsonic".into())
+        }
+    }
+}
 fn flag(k: &str) -> bool {
     matches!(
         k,
@@ -141,22 +248,18 @@ impl Deck {
                 |s, w, cx| s.submit(true, w, cx),
             ))
         }
-        out.child(primary(
-            btn(
-                cx,
-                "save",
-                "check",
-                match self.action.as_str() {
-                    "delete" => "Подтвердить удаление",
-                    "query" => "Искать",
-                    "download" => "Скачать",
-                    "confirm" => "Подтвердить",
-                    _ => "Сохранить",
-                },
-                false,
-                |s, w, cx| s.submit(false, w, cx),
-            ),
-            p,
+        out.child(primary_btn(
+            cx,
+            "save",
+            "check",
+            match self.action.as_str() {
+                "delete" => "Подтвердить удаление",
+                "query" => "Искать",
+                "download" => "Скачать",
+                "confirm" => "Подтвердить",
+                _ => "Сохранить",
+            },
+            |s, w, cx| s.submit(false, w, cx),
         ))
     }
     fn submit(&mut self, test: bool, w: &mut Window, cx: &mut Cx) {
@@ -316,6 +419,9 @@ impl Deck {
                 if let Some(method) = path.strip_prefix("gf/") {
                     return api.request(method, Some(body));
                 }
+                if !api.has_native() {
+                    return subsonic_change(&api, verb, &path, body);
+                }
                 let ids = body.as_object_mut().and_then(|o| o.remove("_ids"));
                 let r = api.native(verb, &path, if body.is_null() { None } else { Some(body) })?;
                 if matches!(path.as_str(), "share" | "playlist")
@@ -372,6 +478,10 @@ impl Deck {
         )
     }
     fn share_link(&self, v: &V) -> String {
+        let direct = field(v, "url");
+        if direct.starts_with("http://") || direct.starts_with("https://") {
+            return direct.to_owned();
+        }
         let origin = url::Url::parse(self.api.as_ref().unwrap().site())
             .unwrap()
             .origin()
@@ -423,7 +533,14 @@ impl Deck {
                         format!("{path}/{name}")
                     };
                     let folder = item["folder"] == true;
-                    let mut line = row().gap_1().py_2().px_3().bg(p.card).rounded_md();
+                    let mut line = row()
+                        .gap_2()
+                        .py_2()
+                        .px_3()
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.line)
+                        .rounded(px(8.));
                     if folder {
                         let route = format!("files/{file}");
                         let label = name.to_owned();
@@ -459,15 +576,19 @@ impl Deck {
             return out;
         }
         if self.route == "admin" {
-            let mut links = vec![
-                ("users", "Пользователи", "nd/user"),
-                ("headphones", "Плееры", "nd/player"),
-                ("sliders-horizontal", "Транскодеры", "nd/transcoding"),
-                ("hard-drive", "Пропавшие файлы", "nd/missing"),
-                ("plug", "Плагины", "nd/plugin"),
-                ("library", "Библиотеки", "nd/library"),
-                ("activity", "Сканирование", "getScanStatus"),
-            ];
+            let mut links = if self.api.as_ref().unwrap().has_native() {
+                vec![
+                    ("users", "Пользователи", "nd/user"),
+                    ("headphones", "Плееры", "nd/player"),
+                    ("sliders-horizontal", "Транскодеры", "nd/transcoding"),
+                    ("hard-drive", "Пропавшие файлы", "nd/missing"),
+                    ("plug", "Плагины", "nd/plugin"),
+                    ("library", "Библиотеки", "nd/library"),
+                    ("activity", "Сканирование", "getScanStatus"),
+                ]
+            } else {
+                vec![("activity", "Сканирование", "getScanStatus")]
+            };
             if !self.api.as_ref().unwrap().direct() {
                 links.push(("folder", "Файлы и теги", "files/"));
                 links.push(("soulseek", "Настройки Soulseek", "soul-config"))
@@ -477,16 +598,18 @@ impl Deck {
                     btn(cx, path, icon, title, false, move |s, _, cx| {
                         s.go(title, path, cx)
                     })
-                    .h(px(46.))
+                    .h(px(44.))
                     .justify_start()
-                    .bg(p.card),
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.line),
                 )
             }
         }
         if self.route == "getScanStatus" {
             out = out.child(text(
                 format!(
-                    "Сканирование: {}  •  {}",
+                    "Сканирование: {} · {}",
                     if self.data["scanStatus"]["scanning"] == true {
                         "идёт"
                     } else {
@@ -524,7 +647,7 @@ impl Deck {
         if self.route == "integrations" {
             for (label, k) in [("Last.fm", "lastfm"), ("ListenBrainz", "listenbrainz")] {
                 let linked = self.data[k]["status"] == true;
-                out = out.child(bold(label, 17., p.fg));
+                out = out.child(medium(label, 16., p.fg));
                 if linked {
                     out = out.child(btn(
                         cx,
@@ -618,7 +741,7 @@ impl Deck {
                 .to_owned();
             let secondary = match kind {
                 "radio" => field(v, "streamUrl").into(),
-                "share" => format!("Просмотров: {}  ·  {}", v["visitCount"], self.share_link(v)),
+                "share" => format!("Просмотров: {} · {}", v["visitCount"], self.share_link(v)),
                 "player" => field(v, "userName").into(),
                 "plugin" => field(v, "description").into(),
                 _ => field(v, "id").into(),
@@ -627,13 +750,15 @@ impl Deck {
                 .w_full()
                 .p_3()
                 .gap_2()
-                .rounded_lg()
-                .bg(p.card.opacity(0.7))
+                .rounded(px(8.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.line)
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
-                        .child(bold(label.clone(), 14., p.fg))
+                        .child(medium(label.clone(), 14., p.fg))
                         .child(text(secondary, 12., p.dim)),
                 );
             if kind == "radio" {
@@ -791,48 +916,64 @@ impl Deck {
                 },
             ));
             let id = short(&self.detail["rowId"]);
-            if let Some(pid) = self.route.strip_prefix("getPlaylist?id=")
-                && !id.is_empty()
-            {
+            if let Some(pid) = self.route.strip_prefix("getPlaylist?id=") {
                 let idx = self.detail["_index"].as_u64().unwrap_or(0) as usize;
                 let path = format!("playlist/{pid}/tracks");
-                for (up, glyph, label) in
-                    [(true, "arrow-up", "Выше"), (false, "arrow-down", "Ниже")]
-                {
-                    if up && idx == 0 || !up && idx + 1 >= self.tracks.len() {
-                        continue;
+                if !id.is_empty() {
+                    for (up, glyph, label) in
+                        [(true, "arrow-up", "Выше"), (false, "arrow-down", "Ниже")]
+                    {
+                        if up && idx == 0 || !up && idx + 1 >= self.tracks.len() {
+                            continue;
+                        }
+                        let before = self
+                            .tracks
+                            .get(if up { idx - 1 } else { idx + 2 })
+                            .map(|v| short(&v["rowId"]))
+                            .unwrap_or_default();
+                        let url = format!("{path}/{}", encode(&id));
+                        out = out.child(btn(cx, label, glyph, label, false, move |s, _, cx| {
+                            s.change(
+                                "PUT",
+                                url.clone(),
+                                json!({"insert_before":before}),
+                                true,
+                                cx,
+                            )
+                        }))
                     }
-                    let before = self
-                        .tracks
-                        .get(if up { idx - 1 } else { idx + 2 })
-                        .map(|v| short(&v["rowId"]))
-                        .unwrap_or_default();
-                    let url = format!("{path}/{}", encode(&id));
-                    out = out.child(btn(cx, label, glyph, label, false, move |s, _, cx| {
-                        s.change(
-                            "PUT",
-                            url.clone(),
-                            json!({"insert_before":before}),
-                            true,
-                            cx,
-                        )
-                    }))
+                    out = out.child(btn(
+                        cx,
+                        "remove-row",
+                        "trash-2",
+                        "Убрать из плейлиста",
+                        false,
+                        move |s, w, cx| {
+                            s.confirm_delete(
+                                format!("{path}?id={}", encode(&id)),
+                                &name(&s.detail).to_owned(),
+                                w,
+                                cx,
+                            )
+                        },
+                    ))
+                } else if !self.api.as_ref().unwrap().has_native() {
+                    out = out.child(btn(
+                        cx,
+                        "remove-row",
+                        "trash-2",
+                        "Убрать из плейлиста",
+                        false,
+                        move |s, w, cx| {
+                            s.confirm_delete(
+                                format!("{path}?index={idx}"),
+                                &name(&s.detail).to_owned(),
+                                w,
+                                cx,
+                            )
+                        },
+                    ))
                 }
-                out = out.child(btn(
-                    cx,
-                    "remove-row",
-                    "trash-2",
-                    "Убрать из плейлиста",
-                    false,
-                    move |s, w, cx| {
-                        s.confirm_delete(
-                            format!("{path}?id={}", encode(&id)),
-                            &name(&s.detail).to_owned(),
-                            w,
-                            cx,
-                        )
-                    },
-                ))
             }
         }
         out
@@ -937,15 +1078,16 @@ impl Deck {
         }
         if self.route == "soul-queue" {
             for v in songs(&self.data) {
-                out = out.child(text(
+                out = out.child(mono(
                     format!(
-                        "{}   {}%    {}",
+                        "{} · {}% · {}",
                         field(&v, "state"),
                         v["percentComplete"],
                         field(&v, "filename")
                     ),
-                    14.,
+                    13.,
                     p.fg,
+                    cx,
                 ))
             }
             return out.child(btn(
@@ -998,22 +1140,25 @@ impl Deck {
                 out = out.child(
                     row()
                         .gap_2()
-                        .p_2()
+                        .p_3()
                         .bg(p.card)
-                        .rounded_md()
+                        .border_1()
+                        .border_color(p.line)
+                        .rounded(px(8.))
                         .child(
                             col()
                                 .min_w_0()
                                 .flex_1()
                                 .child(text(file.to_owned(), 14., p.fg))
-                                .child(text(
+                                .child(mono(
                                     format!(
-                                        "{}    {:.1} MB",
+                                        "{} · {:.1} MB",
                                         field(v, "peer"),
                                         v["size"].as_f64().unwrap_or_default() / 1e6
                                     ),
                                     12.,
-                                    p.dim,
+                                    p.muted,
+                                    cx,
                                 )),
                         )
                         .child(btn(
