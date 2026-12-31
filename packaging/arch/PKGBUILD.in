@@ -15,22 +15,22 @@ sha256sums=('@SHA256@')
 options=('!strip')
 
 prepare() {
-    cd "$pkgname-$pkgver"
+    cd "${_source_dir:-$srcdir/$pkgname-$pkgver}"
     cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
 build() {
-    cd "$pkgname-$pkgver"
+    cd "${_source_dir:-$srcdir/$pkgname-$pkgver}"
     cargo build --frozen --release
 }
 
 check() {
-    cd "$pkgname-$pkgver"
+    cd "${_source_dir:-$srcdir/$pkgname-$pkgver}"
     cargo test --frozen --release
 }
 
 package() {
-    cd "$pkgname-$pkgver"
+    cd "${_source_dir:-$srcdir/$pkgname-$pkgver}"
     make install-files DESTDIR="$pkgdir" PREFIX=/usr BINARY="${CARGO_TARGET_DIR:-target}/release/groovefold-desktop"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

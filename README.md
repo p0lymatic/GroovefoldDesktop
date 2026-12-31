@@ -37,6 +37,16 @@
 
 ### Сборка из исходников
 
+На Arch Linux можно собрать и установить пакет прямо из клона репозитория. Понадобятся `git` и `base-devel`. Команда `makepkg -si` установит зависимости через pacman, соберёт клиент и добавит Groovefold в меню приложений.
+
+```sh
+git clone https://github.com/p0lymatic/GroovefoldDesktop.git
+cd GroovefoldDesktop
+makepkg -si
+```
+
+### Сборка через Cargo
+
 На Arch Linux установи актуальный Rust с поддержкой edition 2024 и зависимости сборки.
 
 ```sh
