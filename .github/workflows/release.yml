@@ -92,6 +92,7 @@ jobs:
       - name: Build Arch package and export AUR recipe
         run: |
           set -o pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           recipe=$(mktemp -d)
           bash packaging/arch/prepare-release.sh "$VERSION" "$recipe"
           chown -R builder:builder "$recipe"
