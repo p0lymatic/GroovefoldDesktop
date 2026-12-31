@@ -130,6 +130,17 @@ impl Deck {
         ));
         out = out.child(btn(
             cx,
+            "reduce-motion",
+            "eye",
+            "Меньше анимаций",
+            self.prefs["reduce_motion"] == true,
+            |s, _, _| {
+                s.prefs["reduce_motion"] = json!(s.prefs["reduce_motion"] != true);
+                s.persist()
+            },
+        ));
+        out = out.child(btn(
+            cx,
             "custom",
             "palette",
             "Своя палитра",

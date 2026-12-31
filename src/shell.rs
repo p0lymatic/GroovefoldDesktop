@@ -55,6 +55,7 @@ pub fn btn(
             transparent_black()
         })
         .hover(move |s| s.bg(p.card).text_color(p.fg))
+        .active(move |s| s.bg(p.accent.opacity(0.24)))
         .when(!glyph.is_empty(), |d| {
             d.child(icon(glyph, if glyph == "soulseek" { 20. } else { 16. }))
         })
@@ -568,7 +569,11 @@ impl Deck {
                 d.bg(p.card).rounded(px(8.)).px_2().py_1()
             })
             .when(width >= 155., |r| r.child(self.art(song, 34., cx)))
-            .child(info)
+            .child(self.enter(
+                SharedString::from(format!("now-{}", field(song, "id"))),
+                info,
+                (0., 4.),
+            ))
             .when(m.active && width >= 205., |r| {
                 r.child(text(time(m.position), 11., p.dim))
             });
@@ -586,6 +591,28 @@ impl Deck {
                         .child(self.bar(false, cx)),
                 )
             })
+    }
+}
+impl Deck {
+    fn enter(&self, id: impl Into<ElementId>, element: Div, offset: (f32, f32)) -> AnyElement {
+        if self.prefs["reduce_motion"] == true {
+            return element.into_any_element();
+        }
+        element
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(220))
+                    .with_easing(|t| 1. - (1. - t).powi(3))
+                    .with_max_fps(60.),
+                move |view, progress| {
+                    let remaining = 1. - progress;
+                    view.relative()
+                        .left(px(offset.0 * remaining))
+                        .top(px(offset.1 * remaining))
+                        .opacity(0.35 + progress * 0.65)
+                },
+            )
+            .into_any_element()
     }
 }
 impl Render for Deck {
@@ -664,42 +691,58 @@ impl Render for Deck {
                 }
                 body = body
                     .child(self.sidebar(narrow, cx))
-                    .child(main.child(self.content(canvas, cx)));
+                    .child(main.child(self.enter(
+                        ("library", self.revision as usize),
+                        self.content(canvas, cx),
+                        (0., 8.),
+                    )));
             }
         } else if !hide {
-            body = body.child(self.signin(width - if drawer { 340. } else { 0. }, cx))
+            body = body.child(self.enter(
+                "signin",
+                self.signin(width - if drawer { 340. } else { 0. }, cx),
+                (0., 10.),
+            ));
         }
         if self.drawer == "cover" {
             let n = (f32::from(w.viewport_size().height) - 190.)
                 .min(width - 64.)
                 .max(120.);
             body = row().flex_1().justify_center().child(
-                col()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        self.art(&self.detail, n, cx)
-                            .id("full-cover")
-                            .cursor_pointer()
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.drawer.clear();
-                                cx.notify()
-                            })),
-                    )
-                    .child(btn(
-                        cx,
-                        "hide-art",
-                        "x",
-                        "Закрыть",
-                        false,
-                        |s, _, _| s.drawer.clear(),
-                    )),
+                self.enter(
+                    "cover-preview",
+                    col()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            self.art(&self.detail, n, cx)
+                                .id("full-cover")
+                                .cursor_pointer()
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.drawer.clear();
+                                    cx.notify()
+                                })),
+                        )
+                        .child(btn(
+                            cx,
+                            "hide-art",
+                            "x",
+                            "Закрыть",
+                            false,
+                            |s, _, _| s.drawer.clear(),
+                        )),
+                    (0., 8.),
+                ),
             );
         } else if drawer {
             body = body.child(
-                self.draw_panel(w, cx)
-                    .w(px(if hide { width } else { 340. })),
-            )
+                self.enter(
+                    SharedString::from(format!("panel-{}", self.drawer)),
+                    self.draw_panel(w, cx)
+                        .w(px(if hide { width } else { 340. })),
+                    (12., 0.),
+                ),
+            );
         }
         root = root.child(body);
         if self.api.is_some() && !apple {
