@@ -414,6 +414,7 @@ impl Deck {
                             && let Some(old) = s.order.pop_front()
                         {
                             s.covers.remove(&old);
+                            s.cover_tints.remove(&old);
                         }
                         s.order.push_back(id.clone());
                         s.covers
@@ -425,24 +426,32 @@ impl Deck {
         }
     }
     pub fn art(&self, v: &V, n: f32, cx: &Cx) -> Div {
+        self.art_styled(v, n, false, cx)
+    }
+    pub fn art_styled(&self, v: &V, n: f32, round: bool, cx: &Cx) -> Div {
         let p = paint(cx);
+        let radius = (n * 0.085).clamp(6., 16.);
         let base = row()
             .size(px(n))
             .flex_shrink_0()
-            .rounded(px((n * 0.085).clamp(5., 16.)))
+            .when(round, |d| d.rounded_full())
+            .when(!round, |d| d.rounded(px(radius)))
             .overflow_hidden()
             .justify_center()
-            .bg(p.card);
+            .bg(p.card)
+            .border_1()
+            .border_color(p.fg.opacity(if p.dark { 0.08 } else { 0.10 }));
         if let Some(image) = self.covers.get(field(v, "coverArt")) {
             base.child(
                 img(image.clone())
                     .size_full()
-                    .rounded(px((n * 0.085).clamp(5., 16.)))
+                    .when(round, |d| d.rounded_full())
+                    .when(!round, |d| d.rounded(px(radius)))
                     .object_fit(ObjectFit::Cover),
             )
         } else {
             base.text_color(p.dim.opacity(0.52))
-                .child(icon("disc-3", n * 0.48))
+                .child(icon("disc-3", n * 0.46))
         }
     }
     pub fn play_list(&mut self, tracks: &[V], i: usize, cx: &mut Cx) {
@@ -461,7 +470,7 @@ impl Deck {
         };
         p.queue.splice(at..at, tracks.iter().cloned());
         p.change();
-        self.message = "Добавлено в очередь".into()
+        self.notify_message("Добавлено в очередь")
     }
     pub fn album_action(&mut self, v: &V, action: &str, cx: &mut Cx) {
         let id = encode(field(v, "id"));
@@ -489,9 +498,10 @@ impl Deck {
             },
         )
     }
-    fn hero(&self, v: &V, width: f32, cx: &Cx) -> Div {
+    fn hero(&self, v: &V, width: f32, ambient: Hsla, cx: &Cx) -> Div {
         let p = paint(cx);
-        let n = if width > 750. { 188. } else { 126. };
+        let hero_accent = if p.glow { ambient } else { p.accent };
+        let n: f32 = if width > 750. { 188. } else { 128. };
         let v = Arc::new(v.clone());
         let a = v.clone();
         let b = v.clone();
@@ -508,7 +518,7 @@ impl Deck {
                 cx,
             )
         };
-        let mut actions = row().gap_2().mt_3().child(
+        let mut actions = row().gap(px(10.)).mt_3().child(
             primary(
                 btn(
                     cx,
@@ -522,13 +532,25 @@ impl Deck {
             )
             .px_5()
             .rounded_full()
-            .h(px(36.)),
+            .h(px(36.))
+            .when(p.glow, |d| {
+                d.shadow(vec![BoxShadow {
+                    color: p.accent.opacity(0.32),
+                    offset: point(px(0.), px(4.)),
+                    blur_radius: px(14.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            }),
         );
         if width > 530. {
             actions = actions.child(
                 btn(cx, "hero-open", "disc-3", "Альбом", false, open.clone())
-                    .bg(p.fg.opacity(0.07))
+                    .bg(p.fg.opacity(if p.dark { 0.08 } else { 0.07 }))
+                    .border_1()
+                    .border_color(p.line)
                     .text_color(p.fg)
+                    .px_4()
                     .rounded_full()
                     .h(px(36.)),
             )
@@ -539,25 +561,38 @@ impl Deck {
             })
             .rounded_full()
             .size(px(36.))
-            .bg(p.fg.opacity(0.07)),
+            .px_0()
+            .bg(p.fg.opacity(if p.dark { 0.08 } else { 0.07 }))
+            .border_1()
+            .border_color(p.line)
+            .tooltip(|w, cx| {
+                gpui_component::tooltip::Tooltip::new("Добавить в очередь").build(w, cx)
+            }),
         );
         let left = row()
             .relative()
             .flex_shrink_0()
             .id("cover-of-day")
             .cursor_pointer()
-            .shadow_lg()
+            .rounded(px((n * 0.085).clamp(6., 16.)))
+            .shadow(vec![BoxShadow {
+                color: black().opacity(if p.dark { 0.42 } else { 0.16 }),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(28.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .child(self.art(&v, n, cx))
             .on_click(cx.listener(move |s, _, w, cx| open(s, w, cx)));
         let info = col()
             .min_w_0()
             .flex_1()
-            .gap_1()
+            .gap(px(5.))
             .child(
                 row()
                     .gap_2()
                     .text_color(p.accent)
-                    .child(icon("audio-lines", 16.))
+                    .child(icon("audio-lines", 15.))
                     .child(bold("АЛЬБОМ ДНЯ", 11., p.accent)),
             )
             .child(bold(
@@ -565,26 +600,54 @@ impl Deck {
                 if width > 720. { 36. } else { 24. },
                 p.fg,
             ))
-            .child(text(format!("{artist}{year}"), 16., p.dim))
+            .child(text(format!("{artist}{year}"), 15., p.dim))
             .child(actions);
-        let base = row()
+        let mut base = row()
             .relative()
             .w_full()
             .gap(px(if width > 700. { 30. } else { 16. }))
-            .p(px(if width > 600. { 24. } else { 14. }))
+            .p(px(if width > 600. { 24. } else { 16. }))
             .rounded(px(18.))
+            .border_1()
+            .border_color(if p.orbit && p.transparent {
+                p.glass_edge
+            } else {
+                p.line
+            })
             .overflow_hidden()
             .flex_shrink_0()
             .bg(linear_gradient(
-                110.,
+                112.,
                 linear_color_stop(
-                    p.accent
-                        .opacity(if self.layout() == 1 { 0.25 } else { 0.145 }),
+                    hero_accent.opacity(if self.layout() == 1 {
+                        0.26
+                    } else if p.frost {
+                        0.20
+                    } else {
+                        0.15
+                    }),
                     0.,
                 ),
-                linear_color_stop(p.card.opacity(0.38), 1.),
-            ));
-        let mut base = base;
+                linear_color_stop(p.card.opacity(if p.transparent { 0.42 } else { 0.50 }), 1.),
+            ))
+            .when(p.frost, |d| {
+                d.shadow(vec![
+                    BoxShadow {
+                        color: p.shade,
+                        offset: point(px(0.), px(10.)),
+                        blur_radius: px(28.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: p.rim,
+                        offset: point(px(0.), px(1.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                ])
+            });
         if width > 710. {
             for i in 0..15 {
                 base = base.child(
@@ -595,7 +658,7 @@ impl Deck {
                         .size(px(470. - i as f32 * 14.))
                         .rounded_full()
                         .border_1()
-                        .border_color(p.accent.opacity(0.105)),
+                        .border_color(hero_accent.opacity(0.11)),
                 )
             }
         }
@@ -616,85 +679,173 @@ impl Deck {
     ) -> Div {
         let p = paint(cx);
         let list = self.prefs["list"] == true && !limit;
+        let gap_px = 18.0f32;
         let columns = if list {
             1
         } else {
-            ((width + 18.) / 166.).floor().clamp(2., 9.) as usize
+            ((width + gap_px) / 168.).floor().clamp(2., 9.) as usize
         };
         let n = if list {
             48.
         } else {
-            ((width - (columns - 1) as f32 * 18.) / columns as f32).floor()
+            ((width - (columns - 1) as f32 * gap_px) / columns as f32).floor()
         };
-        let mut out = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(18.))
-            .w_full()
-            .flex_shrink_0();
+        let row_gap = if columns > 1 {
+            ((width - columns as f32 * n) / (columns - 1) as f32).max(gap_px)
+        } else {
+            gap_px
+        };
         let start = if limit {
             0
         } else {
             *self.offsets.get(kind).unwrap_or(&0)
         };
-        for (i, v) in items
+        let slice: Vec<&V> = items
             .iter()
             .skip(start)
             .take(if limit { columns } else { 48 })
-            .enumerate()
-        {
-            let id = encode(field(v, "id"));
-            let title = name(v).to_owned();
-            let path = match kind {
-                "Артисты" | "Похожие" => format!("getArtist?id={id}"),
-                "Жанры" if !id.is_empty() => format!("songs?genre={id}"),
-                "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(&title)),
-                "Плейлисты" => format!("getPlaylist?id={id}"),
-                _ => format!("getAlbum?id={id}"),
-            };
-            let mut tile = div()
+            .collect();
+
+        let mut out = col()
+            .gap(px(if list { 6. } else { 20. }))
+            .w_full()
+            .flex_shrink_0();
+        let can_quick_play = kind == "Альбомы";
+
+        for (r_idx, chunk) in slice.chunks(columns).enumerate() {
+            let full_row = !list && chunk.len() == columns && columns > 1;
+            let mut line_row = div()
                 .flex()
-                .id(SharedString::from(format!("{key}-{kind}-{i}")))
-                .min_w_0()
-                .flex_shrink_0()
-                .rounded_lg()
-                .cursor_pointer()
-                .gap_2()
-                .when(list, |d| d.flex_row().items_center().w_full())
-                .when(!list, |d| d.flex_col().w(px(n)))
-                .hover(move |d| d.text_color(p.accent).opacity(0.82));
-            if kind == "Жанры" {
-                tile = tile.bg(p.card).p_3().child(
-                    row()
-                        .gap_2()
-                        .text_color(p.accent)
-                        .child(icon("tag", 17.))
-                        .child(text(format!("{} треков", v["songCount"]), 12., p.dim)),
-                )
-            } else {
-                tile = tile.child(
-                    self.art(v, n, cx)
-                        .when(kind == "Артисты" || kind == "Похожие", |a| {
-                            a.rounded_full()
-                        }),
-                )
+                .when(list, |d| d.flex_col().gap(px(4.)))
+                .when(!list, |d| {
+                    let d = d.flex_row().items_start();
+                    if full_row {
+                        d.justify_between()
+                    } else {
+                        d.gap(px(row_gap))
+                    }
+                })
+                .w_full()
+                .flex_shrink_0();
+
+            for (c_idx, v) in chunk.iter().enumerate() {
+                let i = r_idx * columns + c_idx;
+                let id = encode(field(v, "id"));
+                let title = name(v).to_owned();
+                let path = match kind {
+                    "Артисты" | "Похожие" => format!("getArtist?id={id}"),
+                    "Жанры" if !id.is_empty() => format!("songs?genre={id}"),
+                    "Жанры" => format!("getSongsByGenre?count=100&genre={}", encode(&title)),
+                    "Плейлисты" => format!("getPlaylist?id={id}"),
+                    _ => format!("getAlbum?id={id}"),
+                };
+                let grp: SharedString = format!("card-{key}-{kind}-{i}").into();
+                let grp_play = grp.clone();
+                let mut tile = div()
+                    .flex()
+                    .id(SharedString::from(format!("{key}-{kind}-{i}")))
+                    .group(grp)
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .gap(px(8.))
+                    .when(list, |d| d.flex_row().items_center().w_full().p(px(6.)))
+                    .when(!list, |d| d.flex_col().w(px(n)))
+                    .hover(move |d| {
+                        if list {
+                            d.bg(p.card.opacity(0.65))
+                        } else {
+                            d.text_color(p.accent)
+                        }
+                    });
+
+                if kind == "Жанры" {
+                    tile = tile
+                        .bg(p.card.opacity(if p.transparent { 0.60 } else { 0.85 }))
+                        .border_1()
+                        .border_color(if p.transparent { p.glass_edge } else { p.line })
+                        .p_3()
+                        .child(
+                            row()
+                                .gap_2()
+                                .text_color(p.accent)
+                                .child(icon("tag", 16.))
+                                .child(text(format!("{} треков", v["songCount"]), 12., p.dim)),
+                        )
+                } else {
+                    let is_round = kind == "Артисты" || kind == "Похожие";
+                    let mut art_box = div()
+                        .relative()
+                        .size(px(n))
+                        .flex_shrink_0()
+                        .child(self.art_styled(v, n, is_round, cx));
+                    if can_quick_play && !list && n >= 110. {
+                        let album_v = (*v).clone();
+                        art_box = art_box.child(
+                            row()
+                                .id(SharedString::from(format!("qplay-{key}-{i}")))
+                                .absolute()
+                                .right(px(8.))
+                                .bottom(px(8.))
+                                .size(px(34.))
+                                .justify_center()
+                                .rounded_full()
+                                .bg(p.accent)
+                                .text_color(p.on)
+                                .opacity(0.)
+                                .group_hover(grp_play, |s| s.opacity(1.))
+                                .shadow(vec![BoxShadow {
+                                    color: black().opacity(0.42),
+                                    offset: point(px(0.), px(4.)),
+                                    blur_radius: px(12.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                                .child(icon("play", 15.))
+                                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                                    w.prevent_default();
+                                    cx.stop_propagation()
+                                })
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    cx.stop_propagation();
+                                    s.album_action(&album_v, "play", cx);
+                                })),
+                        );
+                    }
+                    tile = tile.child(art_box);
+                }
+
+                let caption = match kind {
+                    "Плейлисты" => format!("{} треков", v["songCount"]),
+                    "Артисты" => format!("{} альбомов", v["albumCount"]),
+                    _ => field(v, "artist").into(),
+                };
+                let tile = tile
+                    .child(
+                        col()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .px(px(2.))
+                            .child(bold(title.clone(), 13.5, p.fg))
+                            .when(!caption.is_empty(), |d| d.child(text(caption, 12.5, p.dim))),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| s.go(&title, &path, cx)));
+
+                if r_idx == 0 && limit && c_idx < 8 {
+                    line_row = line_row.child(self.stagger_enter(
+                        SharedString::from(format!("st-{}-{key}-{i}", self.revision)),
+                        c_idx,
+                        div().child(tile),
+                        10.,
+                    ));
+                } else {
+                    line_row = line_row.child(tile);
+                }
             }
-            let caption = match kind {
-                "Плейлисты" => format!("{} треков", v["songCount"]),
-                "Артисты" => format!("{} альбомов", v["albumCount"]),
-                _ => field(v, "artist").into(),
-            };
-            let tile = tile
-                .child(
-                    col()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(bold(title.clone(), 14., p.fg))
-                        .when(!caption.is_empty(), |d| d.child(text(caption, 13., p.dim))),
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.go(&title, &path, cx)));
-            out = out.child(tile)
+            out = out.child(line_row);
         }
+
         if !limit && items.len() > 48 {
             let mut controls = row().w_full().gap_2();
             for (prev, glyph, label) in [
@@ -729,8 +880,9 @@ impl Deck {
     }
     fn track_rows(&self, tracks: Arc<Vec<V>>, width: f32, cx: &Cx) -> Div {
         let p = paint(cx);
-        let mut out = col().w_full().flex_shrink_0();
+        let mut out = col().w_full().gap(px(2.)).flex_shrink_0();
         let mut disc = 0;
+        let is_playing_now = self.music.as_ref().is_some_and(|m| m.active && !m.paused);
         for (i, t) in tracks
             .iter()
             .enumerate()
@@ -740,7 +892,7 @@ impl Deck {
             if self.route.starts_with("getAlbum?") && d != disc {
                 disc = d;
                 if d > 1 {
-                    out = out.child(bold(format!("Диск {d}"), 16., p.dim).py_3())
+                    out = out.child(bold(format!("Диск {d}"), 15., p.dim).py_3())
                 }
             }
             let tr = tracks.clone();
@@ -754,17 +906,31 @@ impl Deck {
             } else {
                 field(t, "artist").into()
             };
+            let lead = row()
+                .w(px(26.))
+                .justify_center()
+                .flex_shrink_0()
+                .child(if active {
+                    equalizer(("tr-eq", i), is_playing_now, p.accent, self.reduce_motion())
+                        .into_any_element()
+                } else {
+                    text(format!("{:02}", i + 1), 12., p.dim).into_any_element()
+                });
             let mut r = row()
                 .id(("track", i))
                 .w_full()
                 .py_2()
-                .px_2()
+                .px_3()
                 .gap_3()
                 .cursor_pointer()
-                .rounded_lg()
-                .when(active, |r| r.bg(p.accent.opacity(0.08)))
-                .hover(move |r| r.bg(p.card.opacity(0.8)))
-                .child(text(format!("{:02}", i + 1), 12., p.dim).w(px(25.)))
+                .rounded(px(10.))
+                .when(active, |r| {
+                    r.bg(p.accent.opacity(0.11))
+                        .border_1()
+                        .border_color(p.accent.opacity(0.24))
+                })
+                .hover(move |r| r.bg(p.card.opacity(0.75)))
+                .child(lead)
                 .child(self.art(t, 38., cx))
                 .child(
                     col()
@@ -828,9 +994,11 @@ impl Deck {
             }
             let tr = tracks.clone();
             r = r
-                .child(
-                    text(time(t["duration"].as_f64().unwrap_or_default()), 12., p.dim).w(px(40.)),
-                )
+                .child(row().w(px(44.)).justify_end().flex_shrink_0().child(text(
+                    time(t["duration"].as_f64().unwrap_or_default()),
+                    12.,
+                    p.dim,
+                )))
                 .child(btn(
                     cx,
                     ("more", i),
@@ -847,10 +1015,10 @@ impl Deck {
         }
         out
     }
-    pub fn content(&self, width: f32, cx: &mut Cx) -> Div {
+    pub fn content(&self, width: f32, ambient: Hsla, cx: &mut Cx) -> Div {
         let p = paint(cx);
         let pad = if width > 680. { 28. } else { 16. };
-        let width = width - pad * 2. - 2.;
+        let width = (width - pad * 2. - 4.).max(200.);
         let mut page = col()
             .id(("page", self.revision as usize))
             .flex_1()
@@ -872,7 +1040,9 @@ impl Deck {
                 btn(cx, "mix", "shuffle", "Микс", false, |s, _, cx| {
                     s.go("Микс", "getRandomSongs?size=60", cx)
                 })
-                .bg(p.card),
+                .bg(p.card)
+                .border_1()
+                .border_color(if p.transparent { p.glass_edge } else { p.line }),
             )
         } else if !self.cards.is_empty() {
             title = title.child(btn(
@@ -893,9 +1063,41 @@ impl Deck {
         }
         page = page.child(title);
         if self.busy {
+            let mut skel = col().w_full().gap_5();
+            if self.route == "home" {
+                skel = skel.child(self.skeleton_line("sk-hero", 1.0, 220., p.card));
+                let cols = ((width + 18.) / 168.).floor().clamp(2., 7.) as usize;
+                let n = ((width - (cols - 1) as f32 * 18.) / cols as f32).floor();
+                let mut cards = row().w_full().justify_between();
+                for i in 0..cols {
+                    cards = cards.child(
+                        col()
+                            .w(px(n))
+                            .gap_2()
+                            .child(self.skeleton_line(("sk-c", i), 1.0, n, p.card))
+                            .child(self.skeleton_line(("sk-t", i), 0.72, 14., p.card))
+                            .child(self.skeleton_line(("sk-s", i), 0.48, 12., p.card.opacity(0.7))),
+                    );
+                }
+                skel = skel
+                    .child(self.skeleton_line("sk-h1", 0.24, 20., p.card))
+                    .child(cards);
+            } else {
+                for i in 0usize..7 {
+                    skel = skel.child(self.skeleton_line(
+                        ("sk-r", i),
+                        if i % 2 == 0 { 1.0 } else { 0.92 },
+                        46.,
+                        p.card.opacity(0.78),
+                    ));
+                }
+            }
             return div()
+                .flex()
+                .flex_col()
                 .flex_1()
-                .child(page.child(text("Загрузка…", 14., p.dim)));
+                .min_h_0()
+                .child(page.child(skel));
         }
         let v = &self.data;
         if self.route == "home" {
@@ -906,7 +1108,7 @@ impl Deck {
                     .unwrap_or_default()
                     .as_secs()
                     / 86400;
-                page = page.child(self.hero(&list[day as usize % list.len()], width, cx))
+                page = page.child(self.hero(&list[day as usize % list.len()], width, ambient, cx))
             }
             if let Some(live) = v["live"].as_array()
                 && !live.is_empty()
