@@ -1,21 +1,53 @@
-# <img src="design/icons/monogram/groovefold.svg" width="38" alt=""> Groovefold Desktop
+<p align="center"><img src="design/icons/monogram/groovefold.svg" width="92" alt=""></p>
 
-Нативный клиент на Rust, GPUI и libmpv для Navidrome и Groovefold. По умолчанию открывается тёмная раскладка Apple Music.
+<h1 align="center">Groovefold Desktop</h1>
 
-![Главная в Apple Dark с тестовой медиатекой](design/preview/apple.png)
+<p align="center">Твоя музыкальная библиотека Navidrome в нативном приложении на Rust и GPUI.</p>
 
-[Spotify](design/preview/spotify.png) · [Orbit](design/preview/orbit.png) · Все снимки сделаны в GPUI на локальном тестовом каталоге с вымышленными релизами.
+<p align="center">
+  <a href="https://github.com/p0lymatic/GroovefoldDesktop/actions/workflows/release.yml"><img alt="Сборка Linux" src="https://github.com/p0lymatic/GroovefoldDesktop/actions/workflows/release.yml/badge.svg"></a>
+  <a href="https://github.com/p0lymatic/GroovefoldDesktop/releases"><img alt="Релизы GitHub" src="https://img.shields.io/github/v/release/p0lymatic/GroovefoldDesktop?label=release"></a>
+  <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-GPUI-CE422B"></a>
+  <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
 
-## Запуск
+<p align="center">
+  <a href="#установка">Установка</a> ·
+  <a href="#оформление">Оформление</a> ·
+  <a href="https://github.com/p0lymatic/groovefold">Веб-плеер</a>
+</p>
 
-На Arch Linux нужны актуальный Rust с Cargo и поддержкой edition 2024, base-devel, pkgconf, clang, cmake, mpv с libmpv, curl, openssl, glib2, fontconfig, libxkbcommon и библиотеки Wayland или X11. Для отрисовки нужен рабочий графический драйвер. Веб-репозиторий для сборки не требуется.
+![Главная в тёмной раскладке Apple Music](design/preview/apple.png)
+
+[Spotify](design/preview/spotify.png) · [Orbit](design/preview/orbit.png) · На снимках тестовая медиатека с вымышленными релизами.
+
+Ищи по своей коллекции, собирай очередь и управляй музыкой с клавиатуры или через системный плеер. Раскладку и цвета можно менять независимо. По умолчанию открывается тёмная раскладка Apple Music.
+
+## Установка
+
+Пакеты для Linux x86_64 публикуются в [GitHub Releases](https://github.com/p0lymatic/GroovefoldDesktop/releases).
+
+| Пакет | Как установить или запустить |
+| --- | --- |
+| `.deb` (Ubuntu 24.04) | `sudo apt install ./groovefold-desktop_ВЕРСИЯ_amd64.deb` |
+| `.AppImage` (glibc 2.39+) | `chmod +x Groovefold-ВЕРСИЯ-x86_64.AppImage`, затем запустить файл |
+| `.pkg.tar.zst` (Arch Linux) | `sudo pacman -U ./groovefold-desktop-ВЕРСИЯ-1-x86_64.pkg.tar.zst` |
+
+Для GPUI нужен рабочий графический драйвер с Vulkan. Если AppImage не может подключить FUSE, запусти файл с параметром `--appimage-extract-and-run`.
+
+### Сборка из исходников
+
+На Arch Linux установи актуальный Rust с поддержкой edition 2024 и зависимости сборки.
 
 ```sh
+sudo pacman -S --needed base-devel clang cmake pkgconf mpv curl openssl glib2 fontconfig libxcb libxkbcommon-x11 wayland vulkan-icd-loader
 cargo build --release --locked
 ./target/release/groovefold-desktop
 ```
 
-Команда `make install PREFIX="$HOME/.local"` устанавливает программу, ярлык и SVG в пользовательский каталог. Для запуска через меню нужен `~/.local/bin` в PATH графического сеанса. Старый клиент GTK4 доступен отдельно через `cargo run --features gtk --bin groovefold-gtk`. Основной клиент проверен на Linux Wayland. На macOS и Windows сборка и интеграция с окнами пока не проверены. Для этих платформ также требуется доступная при сборке и запуске libmpv.
+Команда `make install PREFIX="$HOME/.local"` устанавливает программу и ярлык в пользовательский каталог. Для запуска через меню нужен `~/.local/bin` в PATH графического сеанса. Старый клиент GTK4 доступен через `cargo run --features gtk --bin groovefold-gtk`.
+
+Основной клиент проверен на Linux Wayland. GPUI поддерживает macOS и Windows, но для Groovefold на них ещё предстоит собрать и проверить приложение с libmpv и оформить платформенные пакеты.
 
 ## Вход
 
